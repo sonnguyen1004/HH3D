@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -38,9 +39,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,6 +59,7 @@ import com.example.data.model.Hh3dCatalogDefaults
 import com.example.data.model.MovieCard
 import com.example.data.model.RankPeriod
 import com.example.data.model.UiState
+import com.example.data.scraper.LoadMoreState
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.ErrorStateCard
 import com.example.ui.components.HalimMovieCard
@@ -77,6 +80,8 @@ fun ExploreScreen(
     selectedGenreSlug: String?,
     recentSearches: List<String>,
     moviesState: UiState<List<MovieCard>>,
+    loadMoreState: LoadMoreState,
+    onLoadMore: () -> Unit,
     rankPeriod: RankPeriod,
     rankingsState: UiState<List<MovieCard>>,
     onSearchChange: (String) -> Unit,
@@ -90,7 +95,7 @@ fun ExploreScreen(
     onOpenMovie: (MovieCard) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var activeSubTab by remember { mutableIntStateOf(0) } // 0 = Khám phá, 1 = Bảng xếp hạng
+    var activeSubTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Khám phá, 1 = Bảng xếp hạng
 
     Column(modifier = modifier.fillMaxSize()) {
         // Glass search header
@@ -109,7 +114,7 @@ fun ExploreScreen(
                         activeSubTab = 0
                         onSearchChange(it)
                     },
-                    placeholder = { Text("Tìm kiếm tên phim hoạt hình 3D...") },
+                    placeholder = { Text("Tìm tên phim", maxLines = 1) },
                     leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = AmberPrimary) },
                     trailingIcon = {
                         if (searchQuery.isNotBlank()) {
@@ -170,6 +175,8 @@ fun ExploreScreen(
                 selectedGenreSlug = selectedGenreSlug,
                 recentSearches = recentSearches,
                 moviesState = moviesState,
+                loadMoreState = loadMoreState,
+                onLoadMore = onLoadMore,
                 onSearchChange = onSearchChange,
                 onSelectStatus = onSelectStatus,
                 onSelectGenre = onSelectGenre,
@@ -199,6 +206,8 @@ private fun ExploreCatalogBody(
     selectedGenreSlug: String?,
     recentSearches: List<String>,
     moviesState: UiState<List<MovieCard>>,
+    loadMoreState: LoadMoreState,
+    onLoadMore: () -> Unit,
     onSearchChange: (String) -> Unit,
     onSelectStatus: (String) -> Unit,
     onSelectGenre: (String?) -> Unit,
@@ -349,10 +358,46 @@ private fun ExploreCatalogBody(
                                     Spacer(modifier = Modifier.weight(1f))
                                 }
                             }
+                            // Ask for more before the reader reaches the last row.
+                            if (rowIndex >= rows.size - 3) {
+                                LaunchedEffect(list.size, loadMoreState) {
+                                    if (loadMoreState == LoadMoreState.IDLE) onLoadMore()
+                                }
+                            }
                         }
+                        item(key = "load_more") { LoadMoreFooter(loadMoreState, list.size, onLoadMore) }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun LoadMoreFooter(state: LoadMoreState, count: Int, onRetry: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(16.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        when (state) {
+            LoadMoreState.FAILED -> TextButton(
+                onClick = onRetry,
+                modifier = Modifier.testTag("explore_load_more_retry")
+            ) { Text("Không tải thêm được. Chạm để thử lại") }
+
+            LoadMoreState.END -> Text(
+                text = "Đã hiện hết $count phim",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            else -> CircularProgressIndicator(
+                strokeWidth = 2.dp,
+                color = AmberPrimary,
+                modifier = Modifier.size(22.dp)
+            )
         }
     }
 }

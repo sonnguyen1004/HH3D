@@ -4,13 +4,18 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.UserDataSource
 import com.example.data.model.EpisodeItem
+import com.example.data.model.EpisodeOrderHelper
 import com.example.data.model.EpisodeServer
 import com.example.data.model.Hh3dCatalogDefaults
 import com.example.data.model.MovieCard
 import com.example.data.model.MovieDetail
 import com.example.data.model.ResolvedStream
+import com.example.data.model.SourceAddress
 import com.example.data.model.UiState
+import com.example.data.model.WatchHistoryEntity
+import com.example.data.scraper.Hh3dParser
 import com.example.data.scraper.Hh3dRepository
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -46,21 +51,23 @@ class DetailPlayerViewModel(
     val toastEvents: SharedFlow<String> = _toastEvents.asSharedFlow()
 
     private var currentDetailUrl: String = ""
+    private var streamJob: Job? = null
     private var lastSyncErrorAtMs: Long = 0L
 
-    fun loadMovieDetail(detailUrl: String, forceRefresh: Boolean = false) {
+    fun loadMovieDetail(detailUrl: String, forceRefresh: Boolean = false, onLoaded: (MovieDetail) -> Unit = {}) {
         if (!forceRefresh && currentDetailUrl == detailUrl && _detailState.value is UiState.Success) {
             return
         }
         currentDetailUrl = detailUrl
         viewModelScope.launch {
             _detailState.value = UiState.Loading
-            hh3dRepo.fetchMovieDetail(detailUrl)
+            val result = hh3dRepo.fetchMovieDetail(detailUrl)
+            if (currentDetailUrl != detailUrl) return@launch
+            result
                 .onSuccess { detail ->
                     _detailState.value = UiState.Success(detail)
-                    if (detail.servers.isNotEmpty()) {
-                        _servers.value = detail.servers
-                    }
+                    showServers(detail.servers)
+                    onLoaded(detail)
                 }
                 .onFailure { err ->
                     _detailState.value = UiState.Error(
@@ -69,6 +76,50 @@ class DetailPlayerViewModel(
                     )
                 }
         }
+    }
+
+    /** Plays the Tập left unfinished straight from Lịch sử; the rest of the Phim loads behind it. */
+    fun resume(item: WatchHistoryEntity, forceWebView: Boolean): Pair<MovieDetail, EpisodeItem> {
+        val origin = hh3dRepo.activeDomain.value
+        val movie = MovieDetail(
+            slug = item.slug,
+            title = item.title,
+            posterUrl = item.posterUrl,
+            detailUrl = SourceAddress.rebase(item.detailUrl, origin)
+        )
+        val watchUrl = SourceAddress.rebase(item.episodeUrl, origin)
+        val episode = EpisodeItem(
+            slug = item.episodeSlug,
+            label = item.episodeLabel,
+            episodeNumber = item.episodeIndex,
+            watchUrl = watchUrl,
+            serverIndex = Hh3dParser.extractServerIndexFromUrl(watchUrl, 1)
+        )
+        _servers.value = emptyList()
+        openEpisode(movie, episode, 0, forceWebView)
+        loadMovieDetail(movie.detailUrl, forceRefresh = true)
+        return movie to episode
+    }
+
+    /** The Tập after the one last watched, or null when there is none yet. */
+    fun episodeAfter(movie: MovieDetail, item: WatchHistoryEntity): Pair<Int, EpisodeItem>? {
+        movie.servers.forEachIndexed { index, server ->
+            val episodes = EpisodeOrderHelper.chronological(server.episodes)
+            val watched = episodes.indexOfFirst {
+                it.slug == item.episodeSlug && it.serverIndex == Hh3dParser.extractServerIndexFromUrl(item.episodeUrl, 1)
+            }
+            if (watched >= 0) return episodes.getOrNull(watched + 1)?.let { index to it }
+        }
+        return null
+    }
+
+    /** Keeps the chosen server on the one that holds the Tập being played. */
+    private fun showServers(servers: List<EpisodeServer>) {
+        if (servers.isEmpty()) return
+        _servers.value = servers
+        val playing = _selectedEpisode.value ?: return
+        val index = servers.indexOfFirst { server -> server.episodes.any { it.watchUrl == playing.watchUrl } }
+        if (index >= 0) _selectedServerIndex.value = index
     }
 
     fun openEpisode(
@@ -81,6 +132,7 @@ class DetailPlayerViewModel(
         _selectedEpisode.value = episode
         _blockedAdsCount.value = 0
 
+        streamJob?.cancel()
         if (forceWebView) {
             val origin = Hh3dCatalogDefaults.normalizeOrigin(episode.watchUrl)
             val host = runCatching { java.net.URI(origin).host.orEmpty() }.getOrDefault("")
@@ -95,13 +147,11 @@ class DetailPlayerViewModel(
             return
         }
 
-        viewModelScope.launch {
-            _streamState.value = UiState.Loading
+        _streamState.value = UiState.Loading
+        streamJob = viewModelScope.launch {
             hh3dRepo.resolveEpisodeStream(episode.watchUrl)
                 .onSuccess { (resolved, discoveredServers) ->
-                    if (discoveredServers.isNotEmpty()) {
-                        _servers.value = discoveredServers
-                    }
+                    showServers(discoveredServers)
                     _streamState.value = UiState.Success(resolved)
                     persistProgress(movie, episode, 0L, 0L, false, preserveExistingIfSameEpisode = true)
                 }

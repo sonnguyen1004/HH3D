@@ -29,15 +29,6 @@ data class Hh3dWebPageMeta(
     val postId: Int = 0
 )
 
-data class HalimAjaxPlayerParams(
-    val ajaxUrl: String,
-    val postId: String,
-    val episodeSlug: String,
-    val serverIndex: String,
-    val nonce: String = "",
-    val subsvId: String = ""
-)
-
 object Hh3dParser {
 
     fun parseHomeFeed(html: String, baseUrl: String): HomeFeed {
@@ -486,94 +477,6 @@ object Hh3dParser {
         ) to servers
     }
 
-    fun extractHalimAjaxParams(html: String, watchUrl: String): HalimAjaxPlayerParams? {
-        val doc = Jsoup.parse(html, watchUrl)
-        val origin = Hh3dCatalogDefaults.normalizeOrigin(watchUrl)
-        val ajaxUrl = Regex("""(?:ajax_url|ajaxUrl)\s*[:=]\s*["']([^"']*admin-ajax\.php[^"']*)["']""", RegexOption.IGNORE_CASE)
-            .find(html)?.groupValues?.getOrNull(1)?.replace("\\/", "/")
-            ?.let { resolveAbsoluteUrl(it, watchUrl) }
-            ?: "$origin/wp-admin/admin-ajax.php"
-
-        val activeEpEl = doc.selectFirst(
-            "li.halim-episode.active a, .halim-episode.active a, .halim-list-eps li.active a, a[data-post-id][data-episode]"
-        )
-        val playerEl = doc.selectFirst("#halim-player-wrapper, .halim-player-wrapper, #player-wrapper")
-
-        val postId = activeEpEl?.attr("data-post-id").orEmpty()
-            .ifBlank { activeEpEl?.attr("data-post").orEmpty() }
-            .ifBlank { playerEl?.attr("data-post-id").orEmpty() }
-            .ifBlank { extractPostId(doc, html).takeIf { it > 0 }?.toString().orEmpty() }
-            .ifBlank {
-                Regex("""["']?post_id["']?\s*[:=]\s*["']?(\d+)["']?""", RegexOption.IGNORE_CASE)
-                    .find(html)?.groupValues?.getOrNull(1).orEmpty()
-            }
-
-        val epSlug = activeEpEl?.attr("data-episode-slug").orEmpty()
-            .ifBlank { activeEpEl?.attr("data-episode").orEmpty() }
-            .ifBlank {
-                Regex("""["']?episode_slug["']?\s*[:=]\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
-                    .find(html)?.groupValues?.getOrNull(1).orEmpty()
-            }
-            .ifBlank { extractEpisodeSlugFromUrl(watchUrl) }
-
-        val serverIdx = activeEpEl?.attr("data-server").orEmpty()
-            .ifBlank {
-                Regex("""["']?server["']?\s*[:=]\s*["']?(\d+)["']?""", RegexOption.IGNORE_CASE)
-                    .find(html)?.groupValues?.getOrNull(1).orEmpty()
-            }
-            .ifBlank { extractServerIndexFromUrl(watchUrl, 1).toString() }
-
-        val nonce = activeEpEl?.attr("data-nonce").orEmpty()
-            .ifBlank {
-                Regex("""["']?(?:nonce|halim_nonce|player_nonce)["']?\s*[:=]\s*["']([a-zA-Z0-9_-]+)["']""", RegexOption.IGNORE_CASE)
-                    .find(html)?.groupValues?.getOrNull(1).orEmpty()
-            }
-
-        val subsvId = activeEpEl?.attr("data-subsv-id").orEmpty()
-            .ifBlank { activeEpEl?.attr("data-subsv").orEmpty() }
-
-        if (postId.isBlank() || epSlug.isBlank()) return null
-        return HalimAjaxPlayerParams(
-            ajaxUrl = ajaxUrl,
-            postId = postId,
-            episodeSlug = epSlug,
-            serverIndex = serverIdx,
-            nonce = nonce,
-            subsvId = subsvId
-        )
-    }
-
-    fun extractIframeFromAjaxPayload(payload: String, watchUrl: String): String? {
-        if (payload.isBlank()) return null
-        val trimmed = payload.trim()
-        var htmlFragment = trimmed
-        if (trimmed.startsWith("{")) {
-            runCatching {
-                val obj = JSONObject(trimmed)
-                val dataNode = obj.opt("data")
-                htmlFragment = when (dataNode) {
-                    is JSONObject -> {
-                        dataNode.optString("sources").ifBlank {
-                            dataNode.optString("html").ifBlank {
-                                dataNode.optString("iframe").ifBlank {
-                                    dataNode.optString("url").ifBlank { payload }
-                                }
-                            }
-                        }
-                    }
-                    is String -> dataNode
-                    else -> obj.optString("html").ifBlank { obj.optString("url").ifBlank { payload } }
-                }
-            }
-        }
-        val doc = Jsoup.parseBodyFragment(htmlFragment, watchUrl)
-        val domIframe = doc.select("iframe[src], iframe[data-src]")
-            .map { el -> el.attr("src").ifBlank { el.attr("data-src") } }
-            .firstOrNull { isValidPlayerEmbedUrl(it) }
-            ?.let { resolveAbsoluteUrl(it, watchUrl) }
-        return domIframe ?: extractIframeFromText(htmlFragment, watchUrl)
-    }
-
     private fun extractIframeFromText(raw: String, baseUrl: String): String? {
         if (raw.isBlank()) return null
         val normalized = raw.replace("\\/", "/").replace("\\\"", "\"")
@@ -599,6 +502,8 @@ object Hh3dParser {
         val src = raw.trim()
         if (src.isBlank()) return false
         val lower = src.lowercase()
+        // The site's own player endpoint appears in its settings; without arguments it is not a video.
+        if (lower.endsWith("/player.php")) return false
         if (lower.startsWith("about:") || lower.startsWith("javascript:") || lower.startsWith("data:")) return false
         val blockedFragments = listOf(
             "facebook", "google", "doubleclick", "ads", "recaptcha",
@@ -667,8 +572,10 @@ object Hh3dParser {
         val originalTitle = el.selectFirst("p.original_title, .original_title, .org_title, .sub-title")
             ?.text()?.trim().orEmpty()
 
+        // Some cards carry only the picture quality here, which is shown on its own.
         val epLabel = el.selectFirst(".episode, .ep, .latest-ep, span.status")
             ?.text()?.trim().orEmpty()
+            .takeUnless { it.uppercase() in setOf("HD", "FHD", "4K") }.orEmpty()
 
         val statusRaw = el.selectFirst(".status, .label-status")?.text()?.trim().orEmpty()
         val combinedText = (epLabel + " " + statusRaw + " " + el.text()).lowercase()
@@ -896,8 +803,13 @@ object Hh3dParser {
                 .find(row.selectFirst(".hh3d-history-row__progress-fill")?.attr("style").orEmpty())
                 ?.groupValues?.getOrNull(1)?.toFloatOrNull()
             if (durMs <= 0L && stylePct != null && stylePct > 0f) {
-                durMs = 100_000L
-                posMs = ((stylePct.coerceIn(0f, 100f) / 100f) * durMs).toLong()
+                if (urlResumeMs > 0L) {
+                    // The link knows the real position; the bar only tells how long the Tập is.
+                    durMs = (urlResumeMs * 100f / stylePct.coerceIn(1f, 100f)).toLong()
+                } else {
+                    durMs = 100_000L
+                    posMs = ((stylePct.coerceIn(0f, 100f) / 100f) * durMs).toLong()
+                }
             }
             if (posMs > durMs && durMs > 0L) {
                 posMs = durMs

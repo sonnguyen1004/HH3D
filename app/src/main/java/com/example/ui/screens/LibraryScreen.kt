@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,6 +28,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
@@ -36,6 +38,7 @@ import androidx.compose.material.icons.rounded.NetworkCheck
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Sync
@@ -65,6 +68,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -79,7 +83,10 @@ import com.example.BuildConfig
 import com.example.data.model.BookmarkEntity
 import com.example.data.model.DomainCheckResult
 import com.example.data.model.DomainMirrorEntity
+import com.example.data.model.EpisodeLabels
 import com.example.data.model.Hh3dCatalogDefaults
+import com.example.data.model.Library
+import com.example.data.model.LibrarySort
 import com.example.data.model.MovieCard
 import com.example.data.model.PlayerMode
 import com.example.data.model.UiState
@@ -100,6 +107,7 @@ import com.example.ui.theme.MonoMetricStyle
 fun LibraryScreen(
     bookmarksState: UiState<List<BookmarkEntity>>,
     historyState: UiState<List<WatchHistoryEntity>>,
+    latestEpisodes: Map<String, String>,
     domainsState: UiState<List<DomainMirrorEntity>>,
     preferences: UserPreferencesEntity,
     activeDomain: String,
@@ -131,7 +139,9 @@ fun LibraryScreen(
     onOpenPlayLibrary: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    var selectedTab by remember { mutableIntStateOf(0) } // 0 = Theo dõi, 1 = Lịch sử, 2 = Nguồn & Cài đặt
+    var searchText by rememberSaveable { mutableStateOf("") }
+    var sort by rememberSaveable { mutableStateOf(LibrarySort.NEW_EPISODES) }
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Theo dõi, 1 = Lịch sử, 2 = Nguồn & Cài đặt
     var confirmClearHistory by remember { mutableStateOf(false) }
 
     Column(modifier = modifier.fillMaxSize()) {
@@ -179,7 +189,7 @@ fun LibraryScreen(
                     listOf(
                         Triple(0, "Theo dõi", Icons.Rounded.Bookmark),
                         Triple(1, "Lịch sử", Icons.Rounded.History),
-                        Triple(2, "Nguồn & CĐ", Icons.Rounded.Settings)
+                        Triple(2, "Cài đặt", Icons.Rounded.Settings)
                     ).forEach { (idx, label, icon) ->
                         FilterChip(
                             selected = selectedTab == idx,
@@ -233,10 +243,39 @@ fun LibraryScreen(
                         )
                     }
                 } else {
+                    val history = (historyState as? UiState.Success)?.data.orEmpty()
+                    val followed = remember(bookmarks, history, latestEpisodes) {
+                        Library.followed(bookmarks, history, latestEpisodes)
+                    }
+                    val shown = remember(followed, searchText, sort) { Library.arrange(followed, searchText, sort) }
                     LazyColumn(
                         contentPadding = PaddingValues(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        item {
+                            LibrarySearchField(
+                                value = searchText,
+                                placeholder = "Tìm trong ${bookmarks.size} phim",
+                                onValueChange = { searchText = it }
+                            )
+                        }
+                        item {
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(LibrarySort.entries) { option ->
+                                    FilterChip(
+                                        selected = sort == option,
+                                        onClick = { sort = option },
+                                        label = { Text(option.label) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = AmberPrimary.copy(alpha = 0.22f),
+                                            selectedLabelColor = AmberPrimary
+                                        ),
+                                        modifier = Modifier.testTag("library_sort_${option.name}")
+                                    )
+                                }
+                            }
+                        }
+                        if (shown.isEmpty()) item { NothingFoundText(searchText) }
                         if (!webSession.isConnected) {
                             item {
                                 WebSyncPromptBanner(
@@ -245,7 +284,8 @@ fun LibraryScreen(
                                 )
                             }
                         }
-                        items(bookmarks, key = { it.slug }) { bm ->
+                        items(shown, key = { it.bookmark.slug }) { movie ->
+                            val bm = movie.bookmark
                             Surface(
                                 onClick = {
                                     onOpenMovie(
@@ -254,7 +294,7 @@ fun LibraryScreen(
                                             title = bm.title,
                                             posterUrl = bm.posterUrl,
                                             detailUrl = bm.detailUrl,
-                                            latestEpisodeLabel = bm.latestEpisode,
+                                            latestEpisodeLabel = movie.latestEpisode,
                                             audioType = bm.audioType
                                         )
                                     )
@@ -286,10 +326,28 @@ fun LibraryScreen(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            if (bm.latestEpisode.isNotBlank()) {
-                                                StatusBadge(bm.latestEpisode, AmberPrimary.copy(0.2f), AmberPrimary)
+                                            if (movie.newEpisodes > 0) {
+                                                StatusBadge(
+                                                    "${movie.newEpisodes} tập mới",
+                                                    AmberPrimary,
+                                                    MaterialTheme.colorScheme.onPrimary
+                                                )
+                                            }
+                                            if (movie.latestEpisode.isNotBlank()) {
+                                                StatusBadge(
+                                                    EpisodeLabels.display(movie.latestEpisode),
+                                                    AmberPrimary.copy(0.2f),
+                                                    AmberPrimary
+                                                )
                                             }
                                             StatusBadge(bm.audioType.ifBlank { "Vietsub" }, EmeraldContainer, EmeraldSub)
+                                        }
+                                        movie.lastWatched?.let {
+                                            Text(
+                                                text = "Đã xem đến ${EpisodeLabels.display(it.episodeLabel)}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
                                         }
                                     }
                                     IconButton(onClick = { onRemoveBookmark(bm.slug) }) {
@@ -347,10 +405,19 @@ fun LibraryScreen(
                         )
                     }
                 } else {
+                    val shown = history.filter { Library.matches(it.title, searchText) }
                     LazyColumn(
                         contentPadding = PaddingValues(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        item {
+                            LibrarySearchField(
+                                value = searchText,
+                                placeholder = "Tìm trong lịch sử xem",
+                                onValueChange = { searchText = it }
+                            )
+                        }
+                        if (shown.isEmpty()) item { NothingFoundText(searchText) }
                         item {
                             IncognitoModeBanner(
                                 incognitoMode = incognitoMode,
@@ -385,7 +452,7 @@ fun LibraryScreen(
                                 }
                             }
                         }
-                        items(history, key = { it.slug }) { h ->
+                        items(shown, key = { it.slug }) { h ->
                             Surface(
                                 onClick = { onContinueHistory(h) },
                                 shape = RoundedCornerShape(14.dp),
@@ -417,9 +484,9 @@ fun LibraryScreen(
                                         val pct = (h.progressFraction * 100).toInt()
                                         Text(
                                             text = if (h.durationMs > 0L && pct > 0) {
-                                                "${h.episodeLabel} • $pct%"
+                                                "${EpisodeLabels.display(h.episodeLabel)} • $pct%"
                                             } else {
-                                                h.episodeLabel
+                                                EpisodeLabels.display(h.episodeLabel)
                                             },
                                             style = MaterialTheme.typography.bodySmall,
                                             color = AmberPrimary
@@ -1266,4 +1333,36 @@ private fun SyncErrorBanner(
             }
         }
     }
+}
+
+@Composable
+private fun LibrarySearchField(value: String, placeholder: String, onValueChange: (String) -> Unit) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        placeholder = { Text(placeholder, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = AmberPrimary) },
+        trailingIcon = {
+            if (value.isNotEmpty()) {
+                IconButton(onClick = { onValueChange("") }) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Xóa từ khóa")
+                }
+            }
+        },
+        singleLine = true,
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("library_search_input")
+    )
+}
+
+@Composable
+private fun NothingFoundText(query: String) {
+    Text(
+        text = "Không có phim nào khớp \"${query.trim()}\".",
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(vertical = 12.dp)
+    )
 }

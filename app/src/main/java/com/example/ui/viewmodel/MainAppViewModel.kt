@@ -10,6 +10,7 @@ import com.example.data.model.DomainCheckResult
 import com.example.data.model.DomainMirrorEntity
 import com.example.data.model.Hh3dCatalogDefaults
 import com.example.data.model.HomeFeed
+import com.example.data.model.Library
 import com.example.data.model.MovieCard
 import com.example.data.model.PlayerMode
 import com.example.data.model.RankPeriod
@@ -21,6 +22,8 @@ import com.example.data.model.UserPreferencesEntity
 import com.example.data.model.WatchHistoryEntity
 import com.example.data.preferences.LocalPrefsStore
 import com.example.data.scraper.Hh3dRepository
+import com.example.data.scraper.LoadMoreState
+import com.example.data.scraper.MoviePager
 import com.example.data.web.Hh3dWebSessionStore
 import com.example.data.web.Hh3dWebSyncClient
 import com.example.data.web.SavedLogin
@@ -39,6 +42,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -184,7 +188,21 @@ class MainAppViewModel(
     private val _rankingsState = MutableStateFlow<UiState<List<MovieCard>>>(UiState.Loading)
     val rankingsState: StateFlow<UiState<List<MovieCard>>> = _rankingsState.asStateFlow()
 
+    private val _exploreMore = MutableStateFlow(LoadMoreState.IDLE)
+    val exploreMore: StateFlow<LoadMoreState> = _exploreMore.asStateFlow()
+
+    /** Newest Tập per Phim, read from the lists already on hand. */
+    val latestEpisodes: StateFlow<Map<String, String>> = combine(_homeState, _scheduleState) { home, schedule ->
+        val feed = (home as? UiState.Success)?.data
+        val week = (schedule as? UiState.Success)?.data
+        Library.latestEpisodes(
+            feed?.latestUpdates.orEmpty() + feed?.ongoingMovies.orEmpty() + week?.values.orEmpty().flatten()
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyMap())
+
     private var searchJob: Job? = null
+    private var exploreJob: Job? = null
+    private var explorePager: MoviePager? = null
 
     init {
         viewModelScope.launch {
@@ -296,22 +314,48 @@ class MainAppViewModel(
     }
 
     fun loadExplore() {
-        viewModelScope.launch {
-            _exploreMoviesState.value = UiState.Loading
-            val q = _searchQuery.value.trim()
-            val result = if (q.isNotBlank()) {
-                hh3dRepo.searchMovies(q)
-            } else {
-                hh3dRepo.fetchByCategory(_selectedStatusSlug.value, _selectedGenreSlug.value)
-            }
+        val query = _searchQuery.value.trim()
+        val status = _selectedStatusSlug.value
+        val genre = _selectedGenreSlug.value
+        val pager = MoviePager { page ->
+            if (query.isNotBlank()) hh3dRepo.searchMovies(query, page) else hh3dRepo.fetchByCategory(status, genre, page)
+        }
+        explorePager = pager
+        exploreJob?.cancel()
+        _exploreMoviesState.value = UiState.Loading
+        _exploreMore.value = LoadMoreState.IDLE
+        exploreJob = viewModelScope.launch {
+            val result = pager.loadNext()
+            // The list may have been changed while this one was on its way.
+            if (explorePager !== pager) return@launch
             result
-                .onSuccess { _exploreMoviesState.value = UiState.Success(it) }
+                .onSuccess {
+                    _exploreMore.value = if (pager.reachedEnd) LoadMoreState.END else LoadMoreState.IDLE
+                    _exploreMoviesState.value = UiState.Success(it)
+                }
                 .onFailure { err ->
                     _exploreMoviesState.value = UiState.Error(
                         message = err.localizedMessage ?: "Không thể tải danh sách phim.",
                         causeHint = "Hãy thử đổi tên miền nguồn hoặc kiểm tra lại từ khóa."
                     )
                 }
+        }
+    }
+
+    fun loadMoreExplore() {
+        val pager = explorePager ?: return
+        val canLoad = _exploreMore.value == LoadMoreState.IDLE || _exploreMore.value == LoadMoreState.FAILED
+        if (!canLoad || _exploreMoviesState.value !is UiState.Success) return
+        _exploreMore.value = LoadMoreState.LOADING
+        exploreJob = viewModelScope.launch {
+            val result = pager.loadNext()
+            if (explorePager !== pager) return@launch
+            result
+                .onSuccess {
+                    _exploreMoviesState.value = UiState.Success(it)
+                    _exploreMore.value = if (pager.reachedEnd) LoadMoreState.END else LoadMoreState.IDLE
+                }
+                .onFailure { _exploreMore.value = LoadMoreState.FAILED }
         }
     }
 

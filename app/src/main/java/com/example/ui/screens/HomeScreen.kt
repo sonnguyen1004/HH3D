@@ -123,8 +123,9 @@ fun HomeScreen(
                 Hh3dBrandMark()
 
                 Row(
+                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.End
                 ) {
                     Surface(
                         onClick = onOpenDomainSheet,
@@ -132,6 +133,8 @@ fun HomeScreen(
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         border = BorderStroke(1.dp, GlassBorder),
                         modifier = Modifier
+                            .weight(1f, fill = false)
+                            .padding(start = 8.dp)
                             .testTag("home_domain_chip")
                     ) {
                         Row(

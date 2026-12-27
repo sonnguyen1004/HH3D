@@ -11,12 +11,16 @@ import com.example.data.model.ResolvedStream
 import com.example.data.model.ScheduleDay
 import com.example.data.model.SourceAddress
 import com.example.data.preferences.LocalPrefsStore
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import java.net.URLEncoder
 
 class Hh3dRepository(
@@ -46,10 +50,11 @@ class Hh3dRepository(
         cachedScheduleDomain = ""
     }
 
-    private suspend fun <T> onSource(block: suspend (origin: String) -> T): T {
+    /** Reading whole pages is heavy work, so it stays off the thread that draws the screen. */
+    private suspend fun <T> onSource(block: suspend (origin: String) -> T): T = withContext(Dispatchers.Default) {
         val current = prefsStore.getActiveDomain()
         _activeDomain.value = current
-        return block(current)
+        block(current)
     }
 
     suspend fun fetchHomeFeed(page: Int = 1): Result<HomeFeed> = runCatching {
@@ -136,6 +141,7 @@ class Hh3dRepository(
         }
     }
 
+    /** A day missing from the map could not be loaded; an empty one has no Phim. */
     suspend fun fetchSchedule(forceRefresh: Boolean = false): Result<Map<ScheduleDay, List<MovieCard>>> = runCatching {
         val currentDomain = prefsStore.getActiveDomain()
         if (!forceRefresh && cachedSchedule.isNotEmpty() && cachedScheduleDomain == currentDomain) {
@@ -143,20 +149,19 @@ class Hh3dRepository(
         }
         onSource { origin ->
             // Real hoathinh3d.si schedule API: /wp-json/movie-schedule/v1/daily?day=<slug>
+            suspend fun loadDay(day: ScheduleDay): List<MovieCard>? = runCatching {
+                val r = network.fetchJson(
+                    "$origin/wp-json/movie-schedule/v1/daily?day=${day.key}",
+                    referer = "$origin/lich-chieu"
+                )
+                Hh3dJsonParser.parseScheduleDay(r.html)
+            }.getOrNull()
+
+            // The source drops some requests when a whole week is asked for at once.
+            val slots = Semaphore(3)
             val apiMap = coroutineScope {
-                ScheduleDay.entries.map { day ->
-                    async {
-                        val items = runCatching {
-                            val r = network.fetchJson(
-                                "$origin/wp-json/movie-schedule/v1/daily?day=${day.key}",
-                                referer = "$origin/lich-chieu"
-                            )
-                            Hh3dJsonParser.parseScheduleDay(r.html)
-                        }.getOrDefault(emptyList())
-                        day to items
-                    }
-                }.awaitAll().toMap()
-            }
+                ScheduleDay.entries.map { day -> async { day to slots.withPermit { loadDay(day) } } }.awaitAll()
+            }.mapNotNull { (day, items) -> (items ?: loadDay(day))?.let { day to it } }.toMap()
 
             val nonEmptyCount = apiMap.values.count { it.isNotEmpty() }
             val resultMap = if (nonEmptyCount > 0) {
@@ -167,8 +172,10 @@ class Hh3dRepository(
                 Hh3dParser.parseSchedulePage(res.html, res.finalOrigin)
             }
 
-            cachedSchedule = resultMap
-            cachedScheduleDomain = origin
+            if (ScheduleDay.entries.all { it in resultMap }) {
+                cachedSchedule = resultMap
+                cachedScheduleDomain = origin
+            }
             resultMap
         }
     }
@@ -176,7 +183,10 @@ class Hh3dRepository(
     suspend fun searchMovies(query: String, page: Int = 1): Result<List<MovieCard>> = runCatching {
         val encoded = URLEncoder.encode(query.trim(), "UTF-8")
         onSource { origin ->
-            if (page <= 1) {
+            if (page > 1) return@onSource searchPage(origin, encoded, page)
+            // The quick search answers with only a few Phim, so the full results page completes it.
+            coroutineScope {
+                val full = async { runCatching { searchPage(origin, encoded, page) } }
                 val live = runCatching {
                     val r = network.fetchHtml(
                         "$origin/wp-json/halim/v1/search?search=$encoded",
@@ -184,32 +194,38 @@ class Hh3dRepository(
                     )
                     Hh3dJsonParser.parseLiveSearchHtml(r.html, r.finalOrigin)
                 }.getOrDefault(emptyList())
-                if (live.isNotEmpty()) return@onSource live
+                val rest = full.await()
+                if (live.isEmpty()) rest.getOrThrow() else (live + rest.getOrDefault(emptyList())).distinctBy { it.slug }
             }
-
-            val candidates = if (page <= 1) {
-                listOf("$origin/search/$encoded", "$origin/?s=$encoded")
-            } else {
-                listOf("$origin/search/$encoded/page/$page/", "$origin/page/$page/?s=$encoded")
-            }
-            var parsed: List<MovieCard> = emptyList()
-            var lastErr: Exception? = null
-            for (u in candidates) {
-                try {
-                    val res = network.fetchHtml(u, referer = origin)
-                    val grid = Hh3dParser.parseMovieGrid(res.html, res.finalOrigin)
-                    if (grid.isNotEmpty()) {
-                        parsed = grid
-                        break
-                    }
-                } catch (e: Exception) {
-                    lastErr = e
-                }
-            }
-            if (parsed.isEmpty() && lastErr != null) throw lastErr
-            parsed
         }
     }
+
+    private suspend fun searchPage(origin: String, encoded: String, page: Int): List<MovieCard> {
+        val candidates = if (page <= 1) {
+            listOf("$origin/search/$encoded", "$origin/?s=$encoded")
+        } else {
+            listOf("$origin/search/$encoded/page/$page/", "$origin/page/$page/?s=$encoded")
+        }
+        var parsed: List<MovieCard> = emptyList()
+        var lastErr: Exception? = null
+        for (u in candidates) {
+            try {
+                val res = network.fetchHtml(u, referer = origin)
+                val grid = Hh3dParser.parseMovieGrid(res.html, res.finalOrigin)
+                if (grid.isNotEmpty()) {
+                    parsed = grid
+                    break
+                }
+            } catch (e: Exception) {
+                lastErr = e
+            }
+        }
+        if (parsed.isEmpty() && lastErr != null && !(page > 1 && isMissingPage(lastErr))) throw lastErr
+        return parsed
+    }
+
+    /** Asking past the last page of a list answers 404: that is its end, not a failure. */
+    private fun isMissingPage(error: Throwable): Boolean = (error as? WebApiHttpException)?.statusCode == 404
 
     suspend fun fetchByCategory(
         statusSlug: String,
@@ -231,6 +247,13 @@ class Hh3dRepository(
                         val list = runCatching {
                             val r = network.fetchJson("$origin/wp-json/halim/v1/completed?page=$page&per_page=20", referer = origin)
                             Hh3dJsonParser.parseMovieItemsResponse(r.html, statusHint = "Hoàn thành")
+                        }.getOrDefault(emptyList())
+                        if (list.isNotEmpty()) return@onSource list
+                    }
+                    "phim-hoat-hinh-3d-le" -> {
+                        val list = runCatching {
+                            val r = network.fetchJson("$origin/wp-json/halim/v1/movies?sortby=default&page=$page&per_page=20", referer = origin)
+                            Hh3dJsonParser.parseMovieItemsResponse(r.html)
                         }.getOrDefault(emptyList())
                         if (list.isNotEmpty()) return@onSource list
                     }
@@ -260,8 +283,9 @@ class Hh3dRepository(
             val url = if (page <= 1) "$origin$slugPath/" else "$origin$slugPath/page/$page/"
             val res = try {
                 network.fetchHtml(url, referer = origin)
-            } catch (_: Exception) {
-                network.fetchHtml(if (page <= 1) origin else "$origin/page/$page/", referer = origin)
+            } catch (e: Exception) {
+                if (page > 1 && isMissingPage(e)) return@onSource emptyList()
+                throw e
             }
             Hh3dParser.parseMovieGrid(res.html, res.finalOrigin)
         }
@@ -310,45 +334,9 @@ class Hh3dRepository(
 
     suspend fun resolveEpisodeStream(watchUrl: String): Result<Pair<ResolvedStream, List<EpisodeServer>>> =
         runCatching {
-            val currentOrigin = prefsStore.getActiveDomain()
-            val targetUrl = SourceAddress.rebase(watchUrl, currentOrigin)
-            val res = network.fetchHtml(targetUrl, referer = currentOrigin)
-            val parsed = Hh3dParser.parseWatchPage(res.html, res.finalUrl)
-            val stream = parsed.first
-            if (stream is ResolvedStream.EmbedWebView && stream.embedUrl == res.finalUrl) {
-                val ajaxIframe = resolveHalimAjaxIframe(res.html, res.finalUrl)
-                if (!ajaxIframe.isNullOrBlank()) {
-                    val host = runCatching { java.net.URI(res.finalOrigin).host.orEmpty() }.getOrDefault("")
-                    val embedHost = runCatching { java.net.URI(ajaxIframe).host.orEmpty() }.getOrDefault("")
-                    return@runCatching ResolvedStream.EmbedWebView(
-                        embedUrl = ajaxIframe,
-                        referer = res.finalOrigin,
-                        allowedHosts = setOf(host, embedHost).filter { it.isNotBlank() }.toSet()
-                    ) to parsed.second
-                }
+            onSource { origin ->
+                val res = network.fetchHtml(SourceAddress.rebase(watchUrl, origin), referer = origin)
+                Hh3dParser.parseWatchPage(res.html, res.finalUrl)
             }
-            parsed
         }
-
-    private suspend fun resolveHalimAjaxIframe(html: String, watchUrl: String): String? {
-        val params = Hh3dParser.extractHalimAjaxParams(html, watchUrl) ?: return null
-        val fields = linkedMapOf(
-            "action" to "halim_ajax_player",
-            "postid" to params.postId,
-            "episode" to params.episodeSlug,
-            "server" to params.serverIndex
-        ).apply {
-            if (params.nonce.isNotBlank()) put("nonce", params.nonce)
-            if (params.subsvId.isNotBlank()) put("subsv_id", params.subsvId)
-        }
-        val payload = runCatching {
-            network.postForm(
-                url = params.ajaxUrl,
-                formFields = fields,
-                extraHeaders = mapOf("X-Requested-With" to "XMLHttpRequest"),
-                referer = watchUrl
-            ).html
-        }.getOrNull() ?: return null
-        return Hh3dParser.extractIframeFromAjaxPayload(payload, watchUrl)
-    }
 }

@@ -64,6 +64,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -86,6 +87,7 @@ import com.example.data.model.Hh3dCatalogDefaults
 import com.example.data.model.MovieDetail
 import com.example.data.model.PlayerMode
 import com.example.data.model.UiState
+import com.example.data.model.WatchHistoryEntity
 import com.example.data.preferences.LocalPrefsStore
 import com.example.data.scraper.Hh3dNetworkClient
 import com.example.data.scraper.Hh3dRepository
@@ -261,6 +263,8 @@ private fun Hh3dMainApp() {
     }
 
     var currentTab by remember { mutableIntStateOf(0) }
+    // Keeps each tab's scroll position and choices while another screen is on top.
+    val tabStates = rememberSaveableStateHolder()
     var activeDetailUrl by remember { mutableStateOf<String?>(null) }
     var playerSession by remember { mutableStateOf<PlayerSession?>(null) }
     var showDomainSheet by remember { mutableStateOf(false) }
@@ -296,6 +300,8 @@ private fun Hh3dMainApp() {
     val selectedStatusSlug by mainVm.selectedStatusSlug.collectAsStateWithLifecycle()
     val selectedGenreSlug by mainVm.selectedGenreSlug.collectAsStateWithLifecycle()
     val exploreMoviesState by mainVm.exploreMoviesState.collectAsStateWithLifecycle()
+    val exploreMore by mainVm.exploreMore.collectAsStateWithLifecycle()
+    val latestEpisodes by mainVm.latestEpisodes.collectAsStateWithLifecycle()
     val rankPeriod by mainVm.rankPeriod.collectAsStateWithLifecycle()
     val rankingsState by mainVm.rankingsState.collectAsStateWithLifecycle()
 
@@ -312,15 +318,37 @@ private fun Hh3dMainApp() {
 
     val forceWebViewMode = PlayerMode.fromRaw(preferences.playerMode) == PlayerMode.WEBVIEW
 
+    val continueWatching: (WatchHistoryEntity) -> Unit = { item ->
+        if (item.completed || item.episodeUrl.isBlank()) {
+            // That Tập is finished: show the Phim and go on with the next Tập when there is one.
+            activeDetailUrl = item.detailUrl
+            detailVm.loadMovieDetail(item.detailUrl, forceRefresh = true) { movie ->
+                val next = detailVm.episodeAfter(movie, item)
+                if (next != null && activeDetailUrl == item.detailUrl && playerSession == null) {
+                    playerSession = PlayerSession(movie, next.second, 0L)
+                    detailVm.openEpisode(movie, next.second, next.first, forceWebViewMode)
+                }
+            }
+        } else {
+            val (movie, episode) = detailVm.resume(item, forceWebViewMode)
+            playerSession = PlayerSession(movie, episode, item.positionMs)
+        }
+    }
+
     // Overlay screens (Player > Detail > Main 4-tab shell)
     val currentSession = playerSession
     if (currentSession != null) {
+        val sessionSlug = Hh3dCatalogDefaults.sanitizeId(currentSession.movie.slug)
+        // A resumed Phim starts from what Lịch sử knows and is completed once its page has loaded.
+        val sessionMovie = (detailState as? UiState.Success)?.data
+            ?.takeIf { Hh3dCatalogDefaults.sanitizeId(it.slug) == sessionSlug }
+            ?: currentSession.movie
         Scaffold(
             snackbarHost = { SnackbarHost(snackbarHostState) },
             containerColor = BgObsidian
         ) { innerPadding ->
             VideoPlayerScreen(
-                movie = currentSession.movie,
+                movie = sessionMovie,
                 currentEpisode = selectedEp ?: currentSession.episode,
                 servers = servers,
                 selectedServerIndex = selectedServerIdx,
@@ -333,19 +361,21 @@ private fun Hh3dMainApp() {
                 onToggleIncognito = { mainVm.toggleIncognitoMode() },
                 onBack = { playerSession = null },
                 onSelectEpisode = { nextEp ->
-                    detailVm.openEpisode(currentSession.movie, nextEp, selectedServerIdx, forceWebViewMode)
+                    // The saved position belongs to the first opening only, not to coming back to that Tập.
+                    playerSession = currentSession.copy(initialSeekMs = 0L)
+                    detailVm.openEpisode(sessionMovie, nextEp, selectedServerIdx, forceWebViewMode)
                 },
                 onSelectServer = { idx ->
-                    detailVm.switchServer(idx, currentSession.movie, forceWebViewMode)
+                    detailVm.switchServer(idx, sessionMovie, forceWebViewMode)
                 },
                 onForceWebView = {
                     detailVm.fallbackToWebView(selectedEp ?: currentSession.episode)
                 },
                 onAdBlocked = { detailVm.incrementBlockedAds() },
-                onProgressTick = { pos, dur, done ->
+                onProgressTick = { episode, pos, dur, done ->
                     detailVm.persistProgress(
-                        currentSession.movie,
-                        selectedEp ?: currentSession.episode,
+                        sessionMovie,
+                        episode,
                         pos,
                         dur,
                         done
@@ -382,7 +412,7 @@ private fun Hh3dMainApp() {
                     mainVm.toggleBookmark(detailVm.toMovieCard(movie))
                 },
                 onPlayEpisode = { movie, ep, serverIdx ->
-                    val seek = if (historyItem?.episodeSlug == ep.slug) historyItem.positionMs else 0L
+                    val seek = historyItem?.takeIf { it.episodeSlug == ep.slug && !it.completed }?.positionMs ?: 0L
                     playerSession = PlayerSession(movie, ep, seek)
                     detailVm.openEpisode(movie, ep, serverIdx, forceWebViewMode)
                 },
@@ -481,6 +511,7 @@ private fun Hh3dMainApp() {
                 }
 
                 Box(modifier = Modifier.weight(1f)) {
+                    tabStates.SaveableStateProvider(currentTab) {
                     when (currentTab) {
                         0 -> HomeScreen(
                             homeState = homeState,
@@ -498,10 +529,7 @@ private fun Hh3dMainApp() {
                                 activeDetailUrl = movie.detailUrl
                                 detailVm.loadMovieDetail(movie.detailUrl, forceRefresh = true)
                             },
-                            onContinueHistory = { h ->
-                                activeDetailUrl = h.detailUrl
-                                detailVm.loadMovieDetail(h.detailUrl, forceRefresh = true)
-                            },
+                            onContinueHistory = continueWatching,
                             onToggleBookmark = { mainVm.toggleBookmark(it) },
                             onSeeAllStatus = { status ->
                                 currentTab = 2
@@ -538,6 +566,8 @@ private fun Hh3dMainApp() {
                             selectedGenreSlug = selectedGenreSlug,
                             recentSearches = preferences.recentSearches,
                             moviesState = exploreMoviesState,
+                            loadMoreState = exploreMore,
+                            onLoadMore = { mainVm.loadMoreExplore() },
                             rankPeriod = rankPeriod,
                             rankingsState = rankingsState,
                             onSearchChange = { mainVm.onSearchQueryChanged(it) },
@@ -557,6 +587,7 @@ private fun Hh3dMainApp() {
                         else -> LibraryScreen(
                             bookmarksState = bookmarksState,
                             historyState = historyState,
+                            latestEpisodes = latestEpisodes,
                             domainsState = domainsState,
                             preferences = preferences,
                             activeDomain = activeDomain,
@@ -567,10 +598,7 @@ private fun Hh3dMainApp() {
                                 activeDetailUrl = movie.detailUrl
                                 detailVm.loadMovieDetail(movie.detailUrl, forceRefresh = true)
                             },
-                            onContinueHistory = { h ->
-                                activeDetailUrl = h.detailUrl
-                                detailVm.loadMovieDetail(h.detailUrl, forceRefresh = true)
-                            },
+                            onContinueHistory = continueWatching,
                             onRemoveBookmark = { mainVm.removeBookmark(it) },
                             onRemoveHistory = { mainVm.removeHistory(it) },
                             onClearAllHistory = { mainVm.clearAllHistory() },
@@ -600,6 +628,7 @@ private fun Hh3dMainApp() {
                             onCompletePlayUpdate = { playUpdateHelper.completeFlexibleUpdate() },
                             onOpenPlayLibrary = { playUpdateHelper.openPlayStoreListing(context) }
                         )
+                    }
                     }
                 }
             }

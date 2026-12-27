@@ -77,8 +77,22 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.example.data.firebase.findActivity
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.player.PlaybackServer
+import com.example.data.player.WebPlayerController
+import com.example.data.player.WebVideoState
+import com.example.ui.components.WebPlayerControls
+import com.example.ui.components.rememberPictureInPicture
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import com.example.data.model.EpisodeItem
 import com.example.data.model.EpisodeOrderHelper
+import com.example.data.model.EpisodeLabels
 import com.example.data.model.EpisodeServer
 import com.example.data.model.MovieDetail
 import com.example.data.model.ResolvedStream
@@ -113,7 +127,7 @@ fun VideoPlayerScreen(
     onSelectServer: (Int) -> Unit,
     onForceWebView: () -> Unit,
     onAdBlocked: () -> Unit,
-    onProgressTick: (positionMs: Long, durationMs: Long, completed: Boolean) -> Unit,
+    onProgressTick: (episode: EpisodeItem, positionMs: Long, durationMs: Long, completed: Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -140,7 +154,40 @@ fun VideoPlayerScreen(
     }
     val prevEp = if (currentEpIdx > 0) chronologicalEpisodes.getOrNull(currentEpIdx - 1) else null
     val nextEp = if (currentEpIdx >= 0) chronologicalEpisodes.getOrNull(currentEpIdx + 1) else null
-    val isDirectVideo = (streamState as? UiState.Success)?.data is ResolvedStream.DirectVideo
+    val stream = (streamState as? UiState.Success)?.data
+    val isDirectVideo = stream is ResolvedStream.DirectVideo
+
+    val latestOnEnded by rememberUpdatedState { if (autoNextEpisode && nextEp != null) onSelectEpisode(nextEp) }
+    val latestOnProgress by rememberUpdatedState(onProgressTick)
+    // Bound to the episode it was made for, so a late report never lands on the next one.
+    val webController = remember(stream) {
+        (stream as? ResolvedStream.EmbedWebView)?.let {
+            WebPlayerController(
+                startAtMs = initialSeekMs,
+                onProgress = { pos, dur -> latestOnProgress(currentEpisode, pos, dur, pos >= dur - 15_000L) },
+                onEnded = { latestOnEnded() }
+            )
+        }
+    }
+    DisposableEffect(webController) { onDispose { webController?.release() } }
+    LaunchedEffect(webController, playbackSpeed) { webController?.setSpeed(playbackSpeed) }
+    LaunchedEffect(webController) {
+        while (webController != null) {
+            delay(2_000L)
+            webController.checkAlive()
+        }
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { webController?.pause() }
+
+    val noVideo = remember { MutableStateFlow<WebVideoState?>(null) }
+    val noServers = remember { MutableStateFlow<List<PlaybackServer>>(emptyList()) }
+    val noSelection = remember { MutableStateFlow<String?>(null) }
+    val webVideo by (webController?.state ?: noVideo).collectAsStateWithLifecycle()
+    val playbackServers by (webController?.servers ?: noServers).collectAsStateWithLifecycle()
+    val selectedPlaybackServer by (webController?.selectedServerId ?: noSelection).collectAsStateWithLifecycle()
+
+    var controlsVisible by remember { mutableStateOf(true) }
+    val inSmallWindow = rememberPictureInPicture(active = isDirectVideo || webVideo?.isPlaying == true)
 
     // Cinema mode animated ambient lighting
     val pageBackground by animateColorAsState(
@@ -193,7 +240,7 @@ fun VideoPlayerScreen(
     ) {
         // Cinema / Standard / Fullscreen Pure-Black OLED Player Frame
         val frameModifier = when {
-            isFullscreen -> Modifier
+            isFullscreen || inSmallWindow -> Modifier
                 .fillMaxSize()
                 .background(BgVideoBlack)
             isTheaterMode -> Modifier
@@ -257,11 +304,11 @@ fun VideoPlayerScreen(
                                 playbackSpeed = playbackSpeed,
                                 seekToInitialMs = initialSeekMs,
                                 scaleMode = scaleMode,
-                                gesturesEnabled = !isLocked,
+                                gesturesEnabled = !isLocked && !inSmallWindow,
                                 skipTriggerCount = skipIntroTrigger,
                                 onProgressTick = { pos, dur ->
                                     val done = dur > 0L && pos >= dur - 15_000L
-                                    onProgressTick(pos, dur, done)
+                                    onProgressTick(currentEpisode, pos, dur, done)
                                 },
                                 onEnded = {
                                     if (autoNextEpisode && nextEp != null) {
@@ -273,30 +320,43 @@ fun VideoPlayerScreen(
                         }
 
                         is ResolvedStream.EmbedWebView -> {
-                            AdBlockingWebViewPlayer(
-                                url = stream.embedUrl,
-                                referer = stream.referer,
-                                allowedHosts = stream.allowedHosts,
-                                adBlockEnabled = adBlockEnabled,
-                                playbackSpeed = playbackSpeed,
-                                reloadTrigger = webReloadTrigger,
-                                onFullscreenChanged = { enterFs ->
-                                    isFullscreen = enterFs
-                                    setImmersive(enterFs)
-                                },
-                                onProgressTick = { pos, dur ->
-                                    val done = dur > 0L && pos >= dur - 15_000L
-                                    onProgressTick(pos, dur, done)
-                                },
-                                onAdBlocked = onAdBlocked
-                            )
+                            webController?.let { controller ->
+                                key(controller) {
+                                    AdBlockingWebViewPlayer(
+                                        url = stream.embedUrl,
+                                        referer = stream.referer,
+                                        allowedHosts = stream.allowedHosts,
+                                        adBlockEnabled = adBlockEnabled,
+                                        controller = controller,
+                                        reloadTrigger = webReloadTrigger,
+                                        onFullscreenChanged = { enterFs ->
+                                            isFullscreen = enterFs
+                                            setImmersive(enterFs)
+                                        },
+                                        onAdBlocked = onAdBlocked
+                                    )
+                                }
+                                val video = webVideo
+                                if (video != null && !inSmallWindow) {
+                                    WebPlayerControls(
+                                        state = video,
+                                        controller = controller,
+                                        visible = controlsVisible,
+                                        onVisibleChange = { controlsVisible = it },
+                                        locked = isLocked
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
 
-            // Minimal top overlay bar (hidden when touch-locked)
-            if (!isLocked) {
+            // Top bar: follows the app's controls when they are on screen, always shown otherwise
+            if (inSmallWindow) {
+                // Only the video fits here
+            } else if (!isLocked) {
+                if (webVideo == null || controlsVisible) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -342,7 +402,7 @@ fun VideoPlayerScreen(
                                 )
                                 Text(
                                     text = buildString {
-                                        append(currentEpisode.label)
+                                        append(EpisodeLabels.display(currentEpisode.label))
                                         if (isTheaterMode) append(" • Rạp phim")
                                         if (incognitoMode) append(" • Ẩn danh")
                                     },
@@ -404,6 +464,7 @@ fun VideoPlayerScreen(
                         }
                     }
                 }
+                }
             } else {
                 // Touch-locked shield pill
                 Surface(
@@ -437,7 +498,7 @@ fun VideoPlayerScreen(
             }
         }
 
-        if (!isFullscreen) {
+        if (!isFullscreen && !inSmallWindow) {
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
@@ -499,7 +560,7 @@ fun VideoPlayerScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             StatusBadge(
-                                text = currentEpisode.label,
+                                text = EpisodeLabels.display(currentEpisode.label),
                                 containerColor = AmberPrimary,
                                 contentColor = MaterialTheme.colorScheme.onPrimary
                             )
@@ -663,22 +724,48 @@ fun VideoPlayerScreen(
                     }
                 }
 
-                // Helpful gesture hint for ExoPlayer
-                if (isDirectVideo) {
+                // Gesture hint
+                if (isDirectVideo || webVideo != null) {
                     item {
                         Text(
-                            text = "Mẹo: Chạm đúp trái/phải để tua ±10s • Vuốt dọc trái để chỉnh sáng, phải để chỉnh âm lượng.",
+                            text = "Mẹo: Chạm đúp trái hoặc phải để tua 10 giây. Vuốt dọc bên trái để chỉnh sáng, bên phải để chỉnh âm lượng.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
 
-                // Server Switcher
-                if (servers.isNotEmpty()) {
+                // Playback servers offered by the page itself
+                if (playbackServers.size > 1) {
                     item {
                         Text(
-                            text = "Chọn Server phát",
+                            text = "Máy chủ phát",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            itemsIndexed(playbackServers) { idx, server ->
+                                FilterChip(
+                                    selected = server.id == selectedPlaybackServer,
+                                    onClick = { webController?.selectServer(server.id) },
+                                    label = { Text(server.label) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = AmberPrimary,
+                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                                    ),
+                                    modifier = Modifier.testTag("player_playback_server_$idx")
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Server Switcher
+                if (servers.size > 1) {
+                    item {
+                        Text(
+                            text = "Bản phim",
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
