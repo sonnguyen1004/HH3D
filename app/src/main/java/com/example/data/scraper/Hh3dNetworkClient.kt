@@ -140,13 +140,6 @@ class Hh3dNetworkClient {
         }
         .build()
 
-    private val noRedirectClient: OkHttpClient = httpClient.newBuilder()
-        .followRedirects(false)
-        .followSslRedirects(false)
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
-        .build()
-
     /**
      * Never follows redirects by itself. Reads go through [getWithinSite]; sends stop at any redirect,
      * because a 307/308 would replay the body, password included, elsewhere.
@@ -339,30 +332,6 @@ class Hh3dNetworkClient {
             }
         }
         throw lastError ?: IOException("Không thể kết nối tới $url")
-    }
-
-    suspend fun resolveGoogleOAuthUrl(activeOrigin: String): String? = withContext(Dispatchers.IO) {
-        val cleanOrigin = Hh3dCatalogDefaults.normalizeOrigin(activeOrigin)
-        val redirectParam = runCatching {
-            java.net.URLEncoder.encode("$cleanOrigin/lich-su", "UTF-8")
-        }.getOrDefault("$cleanOrigin/lich-su")
-        val authUrl = "$cleanOrigin/auth/google?redirect=$redirectParam"
-        runCatching {
-            val req = Request.Builder()
-                .url(authUrl)
-                .get()
-                .header("User-Agent", PRIMARY_USER_AGENT)
-                .header("Referer", "$cleanOrigin/")
-                .build()
-            noRedirectClient.newCall(req).execute().use { res ->
-                if (res.code in 300..399) {
-                    val loc = res.header("Location").orEmpty()
-                    if (loc.contains("accounts.google.com", ignoreCase = true)) loc else null
-                } else {
-                    null
-                }
-            }
-        }.getOrNull()
     }
 
     suspend fun pingDomain(url: String): DomainCheckResult = withContext(Dispatchers.IO) {

@@ -19,11 +19,10 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.ui.semantics.Role
-import androidx.compose.material3.Checkbox
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,16 +36,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.HistoryEdu
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Refresh
@@ -55,21 +56,21 @@ import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -77,17 +78,32 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.R
 import com.example.data.model.Hh3dCatalogDefaults
 import com.example.data.player.AdBlockFilter
 import com.example.data.web.GoogleAccountHint
@@ -97,11 +113,19 @@ import com.example.ui.theme.BgObsidian
 import com.example.ui.theme.EmeraldContainer
 import com.example.ui.theme.EmeraldSub
 import com.example.ui.theme.GlassBorder
+import com.example.ui.theme.LoginCardBottom
+import com.example.ui.theme.LoginCardTop
+import com.example.ui.theme.LoginField
+import com.example.ui.theme.LoginGold
+import com.example.ui.theme.LoginGoldBright
+import com.example.ui.theme.LoginGoldDim
+import com.example.ui.theme.LoginMuted
+import com.example.ui.theme.LoginOnGold
+import com.example.ui.theme.LoginText
 import com.example.ui.theme.SurfaceLow
 import java.io.ByteArrayInputStream
 import java.net.URLEncoder
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun Hh3dWebAuthSheet(
     activeDomain: String,
@@ -109,8 +133,7 @@ fun Hh3dWebAuthSheet(
     errorMessage: String?,
     onDismiss: () -> Unit,
     onPasswordLogin: (username: String, password: String, remember: Boolean) -> Unit,
-    onWebViewCookiesCaptured: (origin: String, cookieHeader: String) -> Unit,
-    onResolveGoogleOAuthUrl: suspend (origin: String) -> String? = { null }
+    onWebViewCookiesCaptured: (origin: String, cookieHeader: String) -> Unit
 ) {
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -143,184 +166,251 @@ fun Hh3dWebAuthSheet(
         }
     }
 
-    ModalBottomSheet(
+    val canSubmit = !isLoading && username.isNotBlank() && password.isNotBlank()
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedTextColor = LoginText,
+        unfocusedTextColor = LoginText,
+        focusedContainerColor = LoginField,
+        unfocusedContainerColor = LoginField,
+        disabledContainerColor = LoginField,
+        cursorColor = LoginGoldBright,
+        focusedBorderColor = LoginGold,
+        unfocusedBorderColor = LoginGoldDim.copy(alpha = 0.35f),
+        focusedLeadingIconColor = LoginGoldBright,
+        unfocusedLeadingIconColor = LoginGoldDim,
+        focusedTrailingIconColor = LoginGoldDim,
+        unfocusedTrailingIconColor = LoginGoldDim,
+        focusedPlaceholderColor = LoginMuted,
+        unfocusedPlaceholderColor = LoginMuted
+    )
+
+    // Laid out like the source's own login form, so signing in looks the same here as on the website.
+    Dialog(
         onDismissRequest = onDismiss,
-        containerColor = SurfaceLow
+        properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Column(
+        Box(
             modifier = Modifier
+                .padding(16.dp)
+                .widthIn(max = 400.dp)
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(BgObsidian)
+                .background(Brush.linearGradient(listOf(LoginCardTop, LoginCardBottom)))
+                .border(1.dp, LoginGold.copy(alpha = 0.32f), RoundedCornerShape(14.dp))
         ) {
-            Text(
-                text = "Đăng nhập $hostLabel",
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Text(
-                text = "Đăng nhập bằng Google (dùng chung với $hostLabel) hoặc tài khoản web để đồng bộ 2 chiều lịch sử xem và phim theo dõi.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            // Single Unified Google OAuth method
-            Button(
-                onClick = { chooseGoogleAccount() },
-                enabled = !isLoading,
-                colors = ButtonDefaults.buttonColors(containerColor = AmberPrimary),
-                shape = RoundedCornerShape(12.dp),
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp)
-                    .testTag("web_login_google_oauth_button")
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 24.dp, vertical = 26.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Language,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Đăng nhập bằng Google", fontWeight = FontWeight.Bold)
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                HorizontalDivider(modifier = Modifier.weight(1f), color = GlassBorder)
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(56.dp)
+                        .clip(CircleShape)
+                        .background(LoginGold.copy(alpha = 0.08f))
+                        .border(2.dp, LoginGoldDim.copy(alpha = 0.45f), CircleShape)
+                ) {
+                    Icon(Icons.Rounded.HistoryEdu, contentDescription = null, tint = LoginGoldBright)
+                }
+                Spacer(modifier = Modifier.height(10.dp))
                 Text(
-                    text = "hoặc tài khoản & mật khẩu web",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    text = "ĐĂNG NHẬP",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 2.sp,
+                    color = LoginGoldBright
                 )
-                HorizontalDivider(modifier = Modifier.weight(1f), color = GlassBorder)
-            }
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Đồng bộ phim với $hostLabel",
+                    style = MaterialTheme.typography.bodySmall,
+                    textAlign = TextAlign.Center,
+                    color = LoginMuted
+                )
+                Spacer(modifier = Modifier.height(20.dp))
 
-            // Method 2: Username & password
-            OutlinedTextField(
-                value = username,
-                onValueChange = { username = it },
-                label = { Text("Tên đăng nhập hoặc Email") },
-                leadingIcon = { Icon(Icons.Rounded.Person, contentDescription = null) },
-                singleLine = true,
-                enabled = !isLoading,
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Email,
-                    imeAction = ImeAction.Next
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("web_login_username_input")
-            )
+                OutlinedButton(
+                    onClick = { chooseGoogleAccount() },
+                    enabled = !isLoading,
+                    border = BorderStroke(1.dp, LoginGoldDim.copy(alpha = 0.45f)),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = LoginField,
+                        contentColor = LoginText
+                    ),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("web_login_google_oauth_button")
+                ) {
+                    Image(
+                        painter = painterResource(R.drawable.ic_google),
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text("Đăng nhập bằng Google", fontWeight = FontWeight.Bold)
+                }
 
-            OutlinedTextField(
-                value = password,
-                onValueChange = { password = it },
-                label = { Text("Mật khẩu web") },
-                leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null) },
-                trailingIcon = {
-                    IconButton(onClick = { showPassword = !showPassword }) {
-                        Icon(
-                            imageVector = if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                            contentDescription = if (showPassword) "Ẩn mật khẩu" else "Hiện mật khẩu"
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    HorizontalDivider(modifier = Modifier.weight(1f), color = LoginGoldDim.copy(alpha = 0.3f))
+                    Text(
+                        text = "✦",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = LoginGold,
+                        modifier = Modifier.clearAndSetSemantics { }
+                    )
+                    HorizontalDivider(modifier = Modifier.weight(1f), color = LoginGoldDim.copy(alpha = 0.3f))
+                }
+
+                OutlinedTextField(
+                    value = username,
+                    onValueChange = { username = it },
+                    placeholder = { Text("Tên tài khoản", fontStyle = FontStyle.Italic) },
+                    leadingIcon = { Icon(Icons.Rounded.Person, contentDescription = null) },
+                    singleLine = true,
+                    enabled = !isLoading,
+                    shape = RoundedCornerShape(8.dp),
+                    colors = fieldColors,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Email,
+                        imeAction = ImeAction.Next
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics { contentDescription = "Tên tài khoản" }
+                        .testTag("web_login_username_input")
+                )
+                Spacer(modifier = Modifier.height(11.dp))
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    placeholder = { Text("Mật khẩu", fontStyle = FontStyle.Italic) },
+                    leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null) },
+                    trailingIcon = {
+                        IconButton(onClick = { showPassword = !showPassword }) {
+                            Icon(
+                                imageVector = if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                contentDescription = if (showPassword) "Ẩn mật khẩu" else "Hiện mật khẩu"
+                            )
+                        }
+                    },
+                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                    singleLine = true,
+                    enabled = !isLoading,
+                    shape = RoundedCornerShape(8.dp),
+                    colors = fieldColors,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Password,
+                        imeAction = ImeAction.Done
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onDone = { if (canSubmit) onPasswordLogin(username, password, rememberPassword) }
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics { contentDescription = "Mật khẩu" }
+                        .testTag("web_login_password_input")
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .toggleable(
+                            value = rememberPassword,
+                            enabled = !isLoading,
+                            role = Role.Checkbox,
+                            onValueChange = { rememberPassword = it }
+                        )
+                        .padding(vertical = 12.dp)
+                        .testTag("web_login_remember_password"),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Checkbox(
+                        checked = rememberPassword,
+                        onCheckedChange = null,
+                        enabled = !isLoading,
+                        colors = CheckboxDefaults.colors(
+                            checkedColor = LoginGold,
+                            uncheckedColor = LoginGoldDim,
+                            checkmarkColor = LoginOnGold
+                        )
+                    )
+                    Spacer(modifier = Modifier.width(9.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Ghi nhớ mật khẩu trên máy", style = MaterialTheme.typography.bodySmall, color = LoginText)
+                        Text(
+                            "Được mã hóa, để đăng nhập lại khi đổi nguồn",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = LoginMuted
                         )
                     }
-                },
-                visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
-                singleLine = true,
-                enabled = !isLoading,
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Password,
-                    imeAction = ImeAction.Done
-                ),
-                keyboardActions = KeyboardActions(
-                    onDone = {
-                        if (!isLoading && username.isNotBlank() && password.isNotBlank()) {
-                            onPasswordLogin(username, password, rememberPassword)
-                        }
-                    }
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("web_login_password_input")
-            )
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .toggleable(
-                        value = rememberPassword,
-                        enabled = !isLoading,
-                        role = Role.Checkbox,
-                        onValueChange = { rememberPassword = it }
-                    )
-                    .testTag("web_login_remember_password"),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Checkbox(checked = rememberPassword, onCheckedChange = null, enabled = !isLoading)
-                Spacer(modifier = Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Lưu mật khẩu trên máy này", style = MaterialTheme.typography.bodyMedium)
-                    Text(
-                        "Được mã hóa. Dùng để đăng nhập lại khi bạn đổi nguồn.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                 }
-            }
 
-            if (!errorMessage.isNullOrBlank()) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.28f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
-                    modifier = Modifier.fillMaxWidth()
+                Button(
+                    onClick = { onPasswordLogin(username, password, rememberPassword) },
+                    enabled = canSubmit,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color.Transparent,
+                        contentColor = LoginOnGold,
+                        disabledContainerColor = Color.Transparent,
+                        disabledContentColor = LoginOnGold
+                    ),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .alpha(if (canSubmit || isLoading) 1f else 0.45f)
+                        .background(
+                            Brush.verticalGradient(listOf(LoginGoldBright, LoginGold, LoginGoldDim)),
+                            RoundedCornerShape(8.dp)
+                        )
+                        .testTag("web_login_password_submit_button")
                 ) {
+                    if (isLoading) {
+                        CircularProgressIndicator(
+                            strokeWidth = 2.dp,
+                            color = LoginOnGold,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Đang đăng nhập...", fontWeight = FontWeight.Bold)
+                    } else {
+                        Text("Đăng nhập", fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                if (!errorMessage.isNullOrBlank()) {
                     Text(
                         text = errorMessage,
                         style = MaterialTheme.typography.bodySmall,
+                        textAlign = TextAlign.Center,
                         color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.padding(12.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 14.dp)
+                            .semantics { liveRegion = LiveRegionMode.Polite }
                     )
                 }
             }
 
-            OutlinedButton(
-                onClick = { onPasswordLogin(username, password, rememberPassword) },
-                enabled = !isLoading && username.isNotBlank() && password.isNotBlank(),
-                border = BorderStroke(1.dp, AmberPrimary.copy(alpha = 0.65f)),
-                shape = RoundedCornerShape(12.dp),
+            IconButton(
+                onClick = onDismiss,
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .testTag("web_login_password_submit_button")
+                    .align(Alignment.TopEnd)
+                    .padding(6.dp)
             ) {
-                if (isLoading) {
-                    CircularProgressIndicator(
-                        strokeWidth = 2.dp,
-                        color = AmberPrimary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Đang kết nối & tải lịch sử...")
-                } else {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.Login,
-                        contentDescription = null,
-                        tint = AmberPrimary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Đăng nhập bằng tài khoản web",
-                        color = AmberPrimary,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
+                Icon(Icons.Rounded.Close, contentDescription = "Đóng", tint = LoginGoldDim)
             }
         }
     }
@@ -329,7 +419,6 @@ fun Hh3dWebAuthSheet(
         WebGoogleOAuthDialog(
             activeOrigin = cleanOrigin,
             accountEmail = chosenAccount,
-            onResolveGoogleOAuthUrl = onResolveGoogleOAuthUrl,
             onDismiss = { showGoogleWebDialog = false },
             onCaptured = { capturedOrigin, cookieHeader ->
                 showGoogleWebDialog = false
@@ -344,7 +433,6 @@ fun Hh3dWebAuthSheet(
 private fun WebGoogleOAuthDialog(
     activeOrigin: String,
     accountEmail: String?,
-    onResolveGoogleOAuthUrl: suspend (origin: String) -> String?,
     onDismiss: () -> Unit,
     onCaptured: (origin: String, cookieHeader: String) -> Unit
 ) {
@@ -352,14 +440,14 @@ private fun WebGoogleOAuthDialog(
         runCatching { URLEncoder.encode("$activeOrigin/lich-su", "UTF-8") }
             .getOrDefault("$activeOrigin/lich-su")
     }
-    val fallbackStartUrl = remember(activeOrigin, targetRedirect) {
+    // Must start in the embedded browser: the source sets a cookie here and checks it when Google returns.
+    val startUrl = remember(activeOrigin, targetRedirect) {
         "$activeOrigin/auth/google?redirect=$targetRedirect"
     }
     val originHost = remember(activeOrigin) {
         runCatching { java.net.URI(activeOrigin).host?.lowercase().orEmpty() }.getOrDefault("")
     }
 
-    var resolvedStartUrl by remember(activeOrigin) { mutableStateOf<String?>(null) }
     var isLoading by remember { mutableStateOf(true) }
     var blockedRedirects by remember { mutableIntStateOf(0) }
     var currentTitle by remember { mutableStateOf("Đăng nhập Google trên $originHost") }
@@ -374,9 +462,13 @@ private fun WebGoogleOAuthDialog(
         return GoogleAccountHint.apply(url, accountEmail)?.also { hintPending = false }
     }
 
-    LaunchedEffect(activeOrigin) {
-        val startUrl = onResolveGoogleOAuthUrl(activeOrigin) ?: fallbackStartUrl
-        resolvedStartUrl = withChosenAccount(startUrl) ?: startUrl
+    // Once only, so an address the user clears or changes is left alone.
+    var emailFilled by remember { mutableStateOf(false) }
+
+    fun fillChosenAccount(view: WebView?, url: String?) {
+        if (emailFilled || accountEmail == null) return
+        val script = GoogleAccountHint.fillEmailScript(url.orEmpty(), accountEmail) ?: return
+        view?.evaluateJavascript(script) { if (it == "true") emailFilled = true }
     }
 
     DisposableEffect(Unit) {
@@ -460,7 +552,7 @@ private fun WebGoogleOAuthDialog(
                     }
                 }
 
-                if (isLoading || resolvedStartUrl == null) {
+                if (isLoading) {
                     LinearProgressIndicator(
                         color = AmberPrimary,
                         modifier = Modifier.fillMaxWidth()
@@ -473,129 +565,109 @@ private fun WebGoogleOAuthDialog(
                         .fillMaxWidth()
                         .background(BgObsidian)
                 ) {
-                    val launchUrl = resolvedStartUrl
-                    if (launchUrl == null) {
-                        Column(
-                            modifier = Modifier.align(Alignment.Center),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            CircularProgressIndicator(color = AmberPrimary)
-                            Text(
-                                text = "Đang chuyển thẳng tới Google...",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    } else {
-                        AndroidView(
-                            modifier = Modifier.fillMaxSize(),
-                            factory = { ctx ->
-                                CookieManager.getInstance().setAcceptCookie(true)
-                                WebView(ctx).apply {
-                                    layoutParams = ViewGroup.LayoutParams(
-                                        ViewGroup.LayoutParams.MATCH_PARENT,
-                                        ViewGroup.LayoutParams.MATCH_PARENT
-                                    )
-                                    CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-                                    settings.apply {
-                                        javaScriptEnabled = true
-                                        domStorageEnabled = true
-                                        javaScriptCanOpenWindowsAutomatically = false
-                                        setSupportMultipleWindows(true)
-                                        mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                                        // Strip WebView '; wv' token so Google OAuth accepts in-app sign-in cleanly
-                                        userAgentString = userAgentString.replace("; wv)", ")").replace("; wv;", ";")
-                                    }
-                                    webChromeClient = object : WebChromeClient() {
-                                        override fun onCreateWindow(
-                                            view: WebView?,
-                                            isDialog: Boolean,
-                                            isUserGesture: Boolean,
-                                            resultMsg: Message?
-                                        ): Boolean {
-                                            blockedRedirects++
-                                            return false
-                                        }
-                                    }
-                                    webViewClient = object : WebViewClient() {
-                                        override fun shouldInterceptRequest(
-                                            view: WebView?,
-                                            request: WebResourceRequest?
-                                        ): WebResourceResponse? {
-                                            val reqUrl = request?.url?.toString().orEmpty()
-                                            if (reqUrl.isNotBlank() && AdBlockFilter.isAdRequest(reqUrl)) {
-                                                view?.post { blockedRedirects++ }
-                                                return WebResourceResponse(
-                                                    "text/plain",
-                                                    "UTF-8",
-                                                    ByteArrayInputStream(ByteArray(0))
-                                                )
-                                            }
-                                            return super.shouldInterceptRequest(view, request)
-                                        }
-
-                                        override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                                            isLoading = true
-                                            val lower = url.orEmpty().lowercase()
-                                            if (!lower.contains("accounts.google.com") && !lower.contains("google.com")) {
-                                                view?.evaluateJavascript(AdBlockFilter.COSMETIC_AD_BLOCK_JS, null)
-                                            }
-                                            checkCookieAndComplete(url)
-                                        }
-
-                                        override fun shouldOverrideUrlLoading(
-                                            view: WebView?,
-                                            request: WebResourceRequest?
-                                        ): Boolean {
-                                            val target = request?.url?.toString().orEmpty()
-                                            if (AdBlockFilter.isBlockedAuthNavigation(target, activeOrigin)) {
-                                                blockedRedirects++
-                                                return true
-                                            }
-                                            val hinted = if (request?.isForMainFrame == true) withChosenAccount(target) else null
-                                            if (hinted != null) {
-                                                view?.loadUrl(hinted)
-                                                return true
-                                            }
-                                            checkCookieAndComplete(target)
-                                            return false
-                                        }
-
-                                        override fun onPageFinished(view: WebView?, url: String?) {
-                                            isLoading = false
-                                            view?.title?.takeIf { it.isNotBlank() }?.let { currentTitle = it }
-                                            val lower = url.orEmpty().lowercase()
-                                            if (!lower.contains("accounts.google.com") && !lower.contains("google.com")) {
-                                                view?.evaluateJavascript(AdBlockFilter.COSMETIC_AD_BLOCK_JS, null)
-                                            }
-                                            CookieManager.getInstance().flush()
-                                            checkCookieAndComplete(url)
-                                        }
-
-                                        override fun onRenderProcessGone(
-                                            view: WebView?,
-                                            detail: RenderProcessGoneDetail?
-                                        ): Boolean {
-                                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                                                isLoading = false
-                                                view?.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
-                                                return true
-                                            }
-                                            return super.onRenderProcessGone(view, detail)
-                                        }
-                                    }
-                                    val headers = if (launchUrl.startsWith(activeOrigin)) {
-                                        mapOf("Referer" to "$activeOrigin/")
-                                    } else {
-                                        emptyMap()
-                                    }
-                                    loadUrl(launchUrl, headers)
-                                    webViewRef = this
+                    AndroidView(
+                        modifier = Modifier.fillMaxSize(),
+                        factory = { ctx ->
+                            CookieManager.getInstance().setAcceptCookie(true)
+                            WebView(ctx).apply {
+                                layoutParams = ViewGroup.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                )
+                                CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                                settings.apply {
+                                    javaScriptEnabled = true
+                                    domStorageEnabled = true
+                                    javaScriptCanOpenWindowsAutomatically = false
+                                    setSupportMultipleWindows(true)
+                                    mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                                    // Strip WebView '; wv' token so Google OAuth accepts in-app sign-in cleanly
+                                    userAgentString = userAgentString.replace("; wv)", ")").replace("; wv;", ";")
                                 }
+                                webChromeClient = object : WebChromeClient() {
+                                    override fun onCreateWindow(
+                                        view: WebView?,
+                                        isDialog: Boolean,
+                                        isUserGesture: Boolean,
+                                        resultMsg: Message?
+                                    ): Boolean {
+                                        blockedRedirects++
+                                        return false
+                                    }
+                                }
+                                webViewClient = object : WebViewClient() {
+                                    override fun shouldInterceptRequest(
+                                        view: WebView?,
+                                        request: WebResourceRequest?
+                                    ): WebResourceResponse? {
+                                        val reqUrl = request?.url?.toString().orEmpty()
+                                        if (reqUrl.isNotBlank() && AdBlockFilter.isAdRequest(reqUrl)) {
+                                            view?.post { blockedRedirects++ }
+                                            return WebResourceResponse(
+                                                "text/plain",
+                                                "UTF-8",
+                                                ByteArrayInputStream(ByteArray(0))
+                                            )
+                                        }
+                                        return super.shouldInterceptRequest(view, request)
+                                    }
+
+                                    override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                                        isLoading = true
+                                        val lower = url.orEmpty().lowercase()
+                                        if (!lower.contains("accounts.google.com") && !lower.contains("google.com")) {
+                                            view?.evaluateJavascript(AdBlockFilter.COSMETIC_AD_BLOCK_JS, null)
+                                        }
+                                        checkCookieAndComplete(url)
+                                    }
+
+                                    override fun shouldOverrideUrlLoading(
+                                        view: WebView?,
+                                        request: WebResourceRequest?
+                                    ): Boolean {
+                                        val target = request?.url?.toString().orEmpty()
+                                        if (AdBlockFilter.isBlockedAuthNavigation(target, activeOrigin)) {
+                                            blockedRedirects++
+                                            return true
+                                        }
+                                        val hinted = if (request?.isForMainFrame == true) withChosenAccount(target) else null
+                                        if (hinted != null) {
+                                            view?.loadUrl(hinted)
+                                            return true
+                                        }
+                                        checkCookieAndComplete(target)
+                                        return false
+                                    }
+
+                                    override fun onPageFinished(view: WebView?, url: String?) {
+                                        isLoading = false
+                                        view?.title?.takeIf { it.isNotBlank() }?.let { currentTitle = it }
+                                        val lower = url.orEmpty().lowercase()
+                                        if (!lower.contains("accounts.google.com") && !lower.contains("google.com")) {
+                                            view?.evaluateJavascript(AdBlockFilter.COSMETIC_AD_BLOCK_JS, null)
+                                        }
+                                        fillChosenAccount(view, url)
+                                        CookieManager.getInstance().flush()
+                                        checkCookieAndComplete(url)
+                                    }
+
+                                    override fun onRenderProcessGone(
+                                        view: WebView?,
+                                        detail: RenderProcessGoneDetail?
+                                    ): Boolean {
+                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                            isLoading = false
+                                            view?.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+                                            return true
+                                        }
+                                        return super.onRenderProcessGone(view, detail)
+                                    }
+                                }
+                                loadUrl(startUrl, mapOf("Referer" to "$activeOrigin/"))
+                                webViewRef = this
                             }
-                        )
-                    }
+                        }
+                    )
                 }
             }
         }

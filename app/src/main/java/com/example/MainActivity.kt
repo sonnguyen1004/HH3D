@@ -840,9 +840,6 @@ private fun Hh3dMainApp(requestedMovie: MutableStateFlow<String?>) {
                 mainVm.completeWebViewAuth(origin, cookieHeader) {
                     showWebAuthSheet = false
                 }
-            },
-            onResolveGoogleOAuthUrl = { origin ->
-                networkClient.resolveGoogleOAuthUrl(origin)
             }
         )
     }

@@ -1,5 +1,6 @@
 package com.example.data.web
 
+import org.json.JSONObject
 import java.net.URI
 import java.net.URLDecoder
 import java.net.URLEncoder
@@ -25,6 +26,30 @@ object GoogleAccountHint {
         val kept = params.mapNotNull { if (it.startsWith("prompt=")) withoutAccountChooser(it) else it }
         val query = (kept + "login_hint=${encode(email.trim())}").joinToString("&")
         return "https://accounts.google.com${uri.rawPath}?$query"
+    }
+
+    /**
+     * Google keeps the email box empty even when it receives the hint, so the box is filled on the page.
+     * Returns null unless [url] is Google's email step. The script answers true once the box has a value.
+     */
+    fun fillEmailScript(url: String, email: String): String? {
+        if (email.isBlank()) return null
+        val uri = runCatching { URI(url) }.getOrNull() ?: return null
+        val isEmailStep = uri.scheme.equals("https", ignoreCase = true) &&
+            uri.host.equals("accounts.google.com", ignoreCase = true) &&
+            uri.path.orEmpty().endsWith("/signin/identifier")
+        if (!isEmailStep) return null
+        return """
+            (function() {
+                var box = document.querySelector('input[name="identifier"]');
+                if (!box) return false;
+                if (box.value) return true;
+                Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(box, ${JSONObject.quote(email.trim())});
+                box.dispatchEvent(new Event('input', { bubbles: true }));
+                box.dispatchEvent(new Event('change', { bubbles: true }));
+                return true;
+            })()
+        """.trimIndent()
     }
 
     private fun withoutAccountChooser(prompt: String): String? {

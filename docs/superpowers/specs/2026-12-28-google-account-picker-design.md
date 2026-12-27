@@ -19,3 +19,8 @@
 - Email được thêm lúc trình duyệt nhúng chuyển sang trang xin quyền của Google, một lần mỗi lượt, vì Nguồn có thể chặn bước app tự hỏi trước địa chỉ đó.
 - Bỏ `prompt=select_account` nếu có, vì người dùng vừa chọn rồi; các giá trị khác giữ nguyên.
 - Khi chọn tài khoản, xóa cookie đăng nhập cũ của Nguồn trước, để không vào lại tài khoản cũ.
+
+**Bổ sung sau khi thử trên Redmi (2026-12-28)**
+- Google nhận `login_hint` nhưng vẫn để trống ô email, nên app tự điền ô đó một lần; người dùng tự bấm Tiếp theo và nhập mật khẩu.
+- Luồng Google luôn bắt đầu tại `/auth/google` trong trình duyệt nhúng, như trang làm trên Android: Nguồn đặt cookie `hh3d_ga_state` ở bước này và cần nó khi Google trả về. Trước đây app gọi bước này từ ngoài nên cookie nằm sai chỗ.
+- Màn đăng nhập làm theo mẫu của Nguồn, theo yêu cầu của chủ app.
