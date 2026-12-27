@@ -53,7 +53,6 @@ data class DomainMirrorEntity(
     @DocumentId val id: String = "",
     val name: String = "",
     val baseUrl: String = "",
-    val resolverLink: Boolean = false,
     val enabled: Boolean = true,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -64,8 +63,6 @@ data class DomainMirrorEntity(
 data class UserPreferencesEntity(
     @DocumentId val id: String = "",
     val activeDomainUrl: String = Hh3dCatalogDefaults.DEFAULT_DOMAIN,
-    val resolverUrl: String = Hh3dCatalogDefaults.AUTO_RESOLVER_SHORTLINK,
-    val autoResolveDomain: Boolean = true,
     val adBlockEnabled: Boolean = true,
     val autoNextEpisode: Boolean = true,
     val preferDubbed: Boolean = false,

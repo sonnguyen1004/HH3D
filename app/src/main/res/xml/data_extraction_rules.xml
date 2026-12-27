@@ -4,10 +4,14 @@
         <include domain="database" path="." />
         <include domain="file" path="datastore" />
         <include domain="sharedpref" path="." />
+        <exclude domain="file" path="datastore/hh3d_web_session.preferences_pb" />
+        <exclude domain="file" path="datastore/hh3d_saved_login.preferences_pb" />
     </cloud-backup>
     <device-transfer>
         <include domain="database" path="." />
         <include domain="file" path="datastore" />
         <include domain="sharedpref" path="." />
+        <exclude domain="file" path="datastore/hh3d_web_session.preferences_pb" />
+        <exclude domain="file" path="datastore/hh3d_saved_login.preferences_pb" />
     </device-transfer>
 </data-extraction-rules>

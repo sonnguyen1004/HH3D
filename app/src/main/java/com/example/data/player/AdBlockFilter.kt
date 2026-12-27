@@ -1,6 +1,7 @@
 package com.example.data.player
 
 import android.net.Uri
+import com.example.data.model.SourceAddress
 
 object AdBlockFilter {
 
@@ -188,10 +189,9 @@ object AdBlockFilter {
         if (targetHost.isBlank()) return true
 
         val activeHost = runCatching { Uri.parse(activeOrigin).host?.lowercase().orEmpty() }.getOrDefault("")
-        val isSameOriginOrHh3d = (activeHost.isNotBlank() && (targetHost == activeHost || targetHost.endsWith(".$activeHost"))) ||
-            targetHost.contains("hoathinh3d") ||
-            targetHost.contains("hh3d")
-        if (isSameOriginOrHh3d) {
+        val isSource = activeHost.isNotBlank() &&
+            (targetHost.endsWith(".$activeHost") || SourceAddress.isSameSite(targetUrl, activeOrigin))
+        if (isSource) {
             return false
         }
         val isGoogleAuthHost = allowedAuthHosts.any { allowed ->
@@ -286,13 +286,13 @@ object AdBlockFilter {
         })();
     """
 
-    fun isHh3dWatchPageUrl(url: String): Boolean {
+    fun isWatchPageUrl(url: String, sourceOrigin: String): Boolean {
         val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return false
         val host = uri.host?.lowercase().orEmpty()
         val path = uri.path?.lowercase().orEmpty()
-        val isHh3dDomain = host.contains("hoathinh3d") || host.contains("hh3d")
+        val isSource = host.contains("hoathinh3d") || host.contains("hh3d") || SourceAddress.isSameSite(url, sourceOrigin)
         val isDedicatedEmbed = path.contains("/embed/") || path.contains("/player/")
-        return isHh3dDomain && !isDedicatedEmbed
+        return isSource && !isDedicatedEmbed
     }
 
     const val EMBED_FULLBLEED_CSS_JS: String = """
@@ -327,7 +327,7 @@ object AdBlockFilter {
                     '.movie-info, .info-movie, .info-hero, .entry-content, .section-bar, ' +
                     '#halim-carousel-related, .related-movies, #comments, .comments-area, ' +
                     '.hh3d-floating-chat, .chat-widget, .halim-player-tools, .player-tools, ' +
-                    '.box-player-notice, .server-list, .halim-watch-info, a[href*="bit.ly/hh3d"] { ' +
+                    '.box-player-notice, .server-list, .halim-watch-info { ' +
                     '  display: none !important; visibility: hidden !important; height: 0 !important; max-height: 0 !important; opacity: 0 !important; pointer-events: none !important; ' +
                     '}' +
                     '#halim-player-wrapper, .halim-player-wrapper, .halim-player-box, #player-wrapper, #halim-player, .player-wrapper, .video-player { ' +

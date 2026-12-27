@@ -86,7 +86,7 @@ fun ExploreScreen(
     onClearRecentSearches: () -> Unit,
     onSelectRankPeriod: (RankPeriod) -> Unit,
     onRetryExplore: () -> Unit,
-    onAutoResolveDomain: () -> Unit,
+    onChangeSource: () -> Unit,
     onOpenMovie: (MovieCard) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -176,7 +176,7 @@ fun ExploreScreen(
                 onClearFilters = onClearFilters,
                 onClearRecentSearches = onClearRecentSearches,
                 onRetry = onRetryExplore,
-                onAutoResolveDomain = onAutoResolveDomain,
+                onChangeSource = onChangeSource,
                 onOpenMovie = onOpenMovie
             )
         } else {
@@ -185,7 +185,7 @@ fun ExploreScreen(
                 rankingsState = rankingsState,
                 onSelectPeriod = onSelectRankPeriod,
                 onRetry = { onSelectRankPeriod(rankPeriod) },
-                onAutoResolveDomain = onAutoResolveDomain,
+                onChangeSource = onChangeSource,
                 onOpenMovie = onOpenMovie
             )
         }
@@ -205,7 +205,7 @@ private fun ExploreCatalogBody(
     onClearFilters: () -> Unit,
     onClearRecentSearches: () -> Unit,
     onRetry: () -> Unit,
-    onAutoResolveDomain: () -> Unit,
+    onChangeSource: () -> Unit,
     onOpenMovie: (MovieCard) -> Unit
 ) {
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -312,7 +312,7 @@ private fun ExploreCatalogBody(
                             message = moviesState.message,
                             hint = moviesState.causeHint,
                             onRetry = onRetry,
-                            onAutoResolveDomain = onAutoResolveDomain
+                            onChangeSource = onChangeSource
                         )
                     }
                 }
@@ -363,7 +363,7 @@ private fun RankingsBentoBody(
     rankingsState: UiState<List<MovieCard>>,
     onSelectPeriod: (RankPeriod) -> Unit,
     onRetry: () -> Unit,
-    onAutoResolveDomain: () -> Unit,
+    onChangeSource: () -> Unit,
     onOpenMovie: (MovieCard) -> Unit
 ) {
     LazyColumn(
@@ -399,7 +399,7 @@ private fun RankingsBentoBody(
                         message = rankingsState.message,
                         hint = "Thử đổi tên miền nguồn hoặc tải lại.",
                         onRetry = onRetry,
-                        onAutoResolveDomain = onAutoResolveDomain
+                        onChangeSource = onChangeSource
                     )
                 }
             }

@@ -92,6 +92,10 @@ import com.example.data.scraper.Hh3dRepository
 import com.example.data.update.PlayUpdateHelper
 import com.example.data.web.Hh3dWebSessionStore
 import com.example.data.web.Hh3dWebSyncClient
+import com.example.data.web.SavedLoginStore
+import com.example.data.model.SourceAddress
+import com.example.ui.components.ChangeSourceDialog
+import com.example.ui.components.ReloginDialog
 import com.example.ui.components.AccountManagementSheet
 import com.example.ui.components.Hh3dWebAuthSheet
 import com.example.ui.screens.ExploreScreen
@@ -158,6 +162,7 @@ private fun Hh3dMainApp() {
     val webSyncClient = remember(networkClient, prefsStore, webSessionStore) {
         Hh3dWebSyncClient(networkClient, prefsStore, webSessionStore)
     }
+    val savedLoginStore = remember(context) { SavedLoginStore(context.applicationContext) }
     val hh3dRepo = remember(networkClient, prefsStore, webSyncClient) {
         Hh3dRepository(networkClient, prefsStore) { slug, postId ->
             webSyncClient.cachePostId(slug, postId)
@@ -180,7 +185,8 @@ private fun Hh3dMainApp() {
                     prefsStore = prefsStore,
                     webSessionStore = webSessionStore,
                     webSyncClient = webSyncClient,
-                    localRoomSource = localRoomSource
+                    localRoomSource = localRoomSource,
+                    savedLoginStore = savedLoginStore
                 )
             }
         }
@@ -258,6 +264,7 @@ private fun Hh3dMainApp() {
     var activeDetailUrl by remember { mutableStateOf<String?>(null) }
     var playerSession by remember { mutableStateOf<PlayerSession?>(null) }
     var showDomainSheet by remember { mutableStateOf(false) }
+    var showChangeSource by remember { mutableStateOf(false) }
     var showAccountSheet by remember { mutableStateOf(false) }
     var showWebAuthSheet by remember { mutableStateOf(false) }
 
@@ -272,7 +279,8 @@ private fun Hh3dMainApp() {
     val preferences by mainVm.preferencesState.collectAsStateWithLifecycle()
     val activeDomain by mainVm.activeDomain.collectAsStateWithLifecycle()
     val domainHealthMap by mainVm.domainHealthMap.collectAsStateWithLifecycle()
-    val isResolvingDomain by mainVm.isResolvingDomain.collectAsStateWithLifecycle()
+    val sourceChange by mainVm.sourceChange.collectAsStateWithLifecycle()
+    val reloginPrompt by mainVm.reloginPrompt.collectAsStateWithLifecycle()
     val incognitoMode by mainVm.incognitoModeState.collectAsStateWithLifecycle()
     val localHistoryCount by mainVm.localHistoryCount.collectAsStateWithLifecycle()
     val webSession by mainVm.webSessionState.collectAsStateWithLifecycle()
@@ -366,7 +374,10 @@ private fun Hh3dMainApp() {
                 historyItem = historyItem,
                 onBack = { activeDetailUrl = null },
                 onRetry = { detailVm.loadMovieDetail(detailUrl, forceRefresh = true) },
-                onAutoResolveDomain = { mainVm.resolveDomainViaShortlink() },
+                onChangeSource = {
+                    activeDetailUrl = null
+                    showDomainSheet = true
+                },
                 onToggleBookmark = { movie ->
                     mainVm.toggleBookmark(detailVm.toMovieCard(movie))
                 },
@@ -474,7 +485,6 @@ private fun Hh3dMainApp() {
                         0 -> HomeScreen(
                             homeState = homeState,
                             activeDomain = activeDomain,
-                            isResolvingDomain = isResolvingDomain,
                             history = history,
                             bookmarks = bookmarks,
                             isLoadingMore = isLoadingMoreHome,
@@ -482,7 +492,6 @@ private fun Hh3dMainApp() {
                             onToggleIncognito = { mainVm.toggleIncognitoMode() },
                             onOpenAccount = { showAccountSheet = true },
                             onRefresh = { mainVm.loadHome(forceRefresh = true) },
-                            onAutoResolveDomain = { mainVm.resolveDomainViaShortlink() },
                             onOpenDomainSheet = { showDomainSheet = true },
                             onOpenSearch = { currentTab = 2 },
                             onOpenMovie = { movie ->
@@ -515,7 +524,7 @@ private fun Hh3dMainApp() {
                             bookmarks = bookmarks,
                             onSelectDay = { mainVm.selectScheduleDay(it) },
                             onRefresh = { mainVm.loadSchedule(forceRefresh = true) },
-                            onAutoResolveDomain = { mainVm.resolveDomainViaShortlink() },
+                            onChangeSource = { showDomainSheet = true },
                             onOpenMovie = { movie ->
                                 activeDetailUrl = movie.detailUrl
                                 detailVm.loadMovieDetail(movie.detailUrl, forceRefresh = true)
@@ -538,7 +547,7 @@ private fun Hh3dMainApp() {
                             onClearRecentSearches = { mainVm.clearRecentSearches() },
                             onSelectRankPeriod = { mainVm.selectRankPeriod(it) },
                             onRetryExplore = { mainVm.loadExplore() },
-                            onAutoResolveDomain = { mainVm.resolveDomainViaShortlink() },
+                            onChangeSource = { showDomainSheet = true },
                             onOpenMovie = { movie ->
                                 activeDetailUrl = movie.detailUrl
                                 detailVm.loadMovieDetail(movie.detailUrl, forceRefresh = true)
@@ -552,7 +561,6 @@ private fun Hh3dMainApp() {
                             preferences = preferences,
                             activeDomain = activeDomain,
                             domainHealthMap = domainHealthMap,
-                            isResolvingDomain = isResolvingDomain,
                             incognitoMode = incognitoMode,
                             localHistoryCount = localHistoryCount,
                             onOpenMovie = { movie ->
@@ -566,10 +574,9 @@ private fun Hh3dMainApp() {
                             onRemoveBookmark = { mainVm.removeBookmark(it) },
                             onRemoveHistory = { mainVm.removeHistory(it) },
                             onClearAllHistory = { mainVm.clearAllHistory() },
-                            onResolveViaShortlink = { mainVm.resolveDomainViaShortlink() },
+                            onChangeSource = { showChangeSource = true },
                             onCheckDomain = { mainVm.checkDomain(it) },
-                            onSwitchDomain = { mainVm.switchActiveDomain(it) },
-                            onAddDomain = { name, url, isRes -> mainVm.addDomainMirror(name, url, isRes) },
+                            onSwitchDomain = { mainVm.changeSource(it) },
                             onDeleteDomain = { mainVm.deleteDomainMirror(it) },
                             onUpdatePreferences = { mainVm.updatePreferences(it) },
                             onToggleIncognito = { enabled -> mainVm.setIncognitoMode(enabled) },
@@ -599,7 +606,7 @@ private fun Hh3dMainApp() {
         }
     }
 
-    // Quick Domain Switcher Sheet with bit.ly/hh3d auto-resolver
+    // Quick source switcher
     if (showDomainSheet) {
         ModalBottomSheet(
             onDismissRequest = { showDomainSheet = false },
@@ -612,45 +619,33 @@ private fun Hh3dMainApp() {
                     .padding(bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text("Chọn nguồn & Tự cập nhật tên miền", style = MaterialTheme.typography.titleLarge)
+                Text("Chọn nguồn", style = MaterialTheme.typography.titleLarge)
                 Text(
-                    "Khi nhà mạng chặn hoặc hoathinh3d đổi đuôi tên miền, nhấn nút bên dưới để tự dò tên miền mới nhất từ bit.ly/hh3d.",
+                    "Khi trang đổi tên miền, nhập địa chỉ mới để tiếp tục xem.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Button(
                     onClick = {
-                        mainVm.resolveDomainViaShortlink()
                         showDomainSheet = false
+                        showChangeSource = true
                     },
-                    enabled = !isResolvingDomain,
                     colors = ButtonDefaults.buttonColors(containerColor = AmberPrimary),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(50.dp)
-                        .testTag("sheet_resolve_bitly_button")
+                        .testTag("sheet_enter_source_button")
                 ) {
-                    if (isResolvingDomain) {
-                        CircularProgressIndicator(
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                    } else {
-                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                    }
-                    Text("Tự động cập nhật từ bit.ly/hh3d", fontWeight = FontWeight.Bold)
+                    Text("Nhập tên miền mới", fontWeight = FontWeight.Bold)
                 }
 
-                domains.filterNot { it.resolverLink }.forEach { dom ->
+                domains.forEach { dom ->
                     val isActive = Hh3dCatalogDefaults.normalizeOrigin(dom.baseUrl) ==
                         Hh3dCatalogDefaults.normalizeOrigin(activeDomain)
                     Surface(
                         onClick = {
-                            mainVm.switchActiveDomain(dom.baseUrl)
+                            mainVm.changeSource(dom.baseUrl)
                             showDomainSheet = false
                         },
                         shape = RoundedCornerShape(12.dp),
@@ -685,6 +680,28 @@ private fun Hh3dMainApp() {
                 }
             }
         }
+    }
+
+    if (showChangeSource) {
+        val closeDialog = {
+            mainVm.clearSourceChangeError()
+            showChangeSource = false
+        }
+        ChangeSourceDialog(
+            isChecking = sourceChange.isChecking,
+            error = sourceChange.error,
+            onSubmit = { address -> mainVm.changeSource(address, onChanged = closeDialog) },
+            onDismiss = { if (!sourceChange.isChecking) closeDialog() }
+        )
+    }
+
+    reloginPrompt?.let { prompt ->
+        ReloginDialog(
+            host = SourceAddress.hostOf(prompt.origin),
+            username = prompt.username,
+            onConfirm = { mainVm.confirmRelogin() },
+            onDismiss = { mainVm.dismissRelogin() }
+        )
     }
 
     if (showAccountSheet) {
@@ -729,8 +746,8 @@ private fun Hh3dMainApp() {
                 mainVm.clearWebAuthError()
                 showWebAuthSheet = false
             },
-            onPasswordLogin = { username, password ->
-                mainVm.loginWebWithPassword(username, password) {
+            onPasswordLogin = { username, password, remember ->
+                mainVm.loginWebWithPassword(activeDomain, username, password, remember) {
                     showWebAuthSheet = false
                 }
             },

@@ -104,7 +104,6 @@ fun LibraryScreen(
     preferences: UserPreferencesEntity,
     activeDomain: String,
     domainHealthMap: Map<String, DomainCheckResult>,
-    isResolvingDomain: Boolean,
     incognitoMode: Boolean,
     localHistoryCount: Int,
     onOpenMovie: (MovieCard) -> Unit,
@@ -112,10 +111,9 @@ fun LibraryScreen(
     onRemoveBookmark: (String) -> Unit,
     onRemoveHistory: (String) -> Unit,
     onClearAllHistory: () -> Unit,
-    onResolveViaShortlink: () -> Unit,
+    onChangeSource: () -> Unit,
     onCheckDomain: (String) -> Unit,
     onSwitchDomain: (String) -> Unit,
-    onAddDomain: (String, String, Boolean) -> Unit,
     onDeleteDomain: (String) -> Unit,
     onUpdatePreferences: ((UserPreferencesEntity) -> UserPreferencesEntity) -> Unit,
     onToggleIncognito: (Boolean) -> Unit,
@@ -135,7 +133,6 @@ fun LibraryScreen(
 ) {
     var selectedTab by remember { mutableIntStateOf(0) } // 0 = Theo dõi, 1 = Lịch sử, 2 = Nguồn & Cài đặt
     var confirmClearHistory by remember { mutableStateOf(false) }
-    var showAddDomainDialog by remember { mutableStateOf(false) }
 
     Column(modifier = modifier.fillMaxSize()) {
         Surface(
@@ -491,82 +488,42 @@ fun LibraryScreen(
                         )
                     }
 
-                    // Auto-Update Shortlink Card (bit.ly/hh3d)
+                    // Source: always entered by hand
                     item {
                         Surface(
                             shape = RoundedCornerShape(16.dp),
                             color = MaterialTheme.colorScheme.surfaceContainer,
-                            border = BorderStroke(1.dp, AmberPrimary.copy(alpha = 0.55f)),
+                            border = BorderStroke(1.dp, GlassBorder),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
                                 modifier = Modifier.padding(16.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = AmberPrimary)
-                                    Text(
-                                        "Tự động cập nhật tên miền",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = AmberPrimary
-                                    )
-                                }
+                                Text("Nguồn phim", style = MaterialTheme.typography.titleMedium)
+                                Text(activeDomain, style = MonoMetricStyle, color = EmeraldSub)
                                 Text(
-                                    "Link rút gọn: ${preferences.resolverUrl.ifBlank { Hh3dCatalogDefaults.AUTO_RESOLVER_SHORTLINK }}\nKhi nhà mạng chặn hoặc web đổi đuôi tên miền, HH3D sẽ tự động đi theo link rút gọn để cập nhật nguồn mới.",
+                                    "Khi trang đổi tên miền, hãy nhập địa chỉ mới. Theo dõi và lịch sử trên máy vẫn giữ nguyên.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                Text(
-                                    "Nguồn đang dùng: $activeDomain",
-                                    style = MonoMetricStyle,
-                                    color = EmeraldSub
-                                )
                                 Button(
-                                    onClick = onResolveViaShortlink,
-                                    enabled = !isResolvingDomain,
+                                    onClick = onChangeSource,
                                     colors = ButtonDefaults.buttonColors(containerColor = AmberPrimary),
                                     shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(48.dp)
-                                        .testTag("settings_resolve_shortlink_button")
+                                        .testTag("settings_change_source_button")
                                 ) {
-                                    if (isResolvingDomain) {
-                                        CircularProgressIndicator(
-                                            strokeWidth = 2.dp,
-                                            color = MaterialTheme.colorScheme.onPrimary,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text("Đang dò bit.ly/hh3d...")
-                                    } else {
-                                        Text("Dò tên miền mới từ bit.ly/hh3d", fontWeight = FontWeight.Bold)
-                                    }
+                                    Text("Đổi nguồn", fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
                     }
 
-                    // Domain mirror list header
                     item {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("Danh sách tên miền nguồn", style = MaterialTheme.typography.titleMedium)
-                            TextButton(
-                                onClick = { showAddDomainDialog = true },
-                                modifier = Modifier.testTag("add_domain_button")
-                            ) {
-                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Thêm nguồn", color = AmberPrimary)
-                            }
-                        }
+                        Text("Nguồn đã dùng", style = MaterialTheme.typography.titleMedium)
                     }
 
                     items(domains, key = { it.id.ifBlank { it.baseUrl } }) { dom ->
@@ -599,12 +556,10 @@ fun LibraryScreen(
                                         Text(dom.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         Text(dom.baseUrl, style = MonoMetricStyle, color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Normal)
                                     }
-                                    if (!dom.resolverLink) {
-                                        IconButton(onClick = { onCheckDomain(dom.baseUrl) }) {
-                                            Icon(Icons.Rounded.NetworkCheck, contentDescription = "Kiểm tra tốc độ", tint = EmeraldSub)
-                                        }
+                                    IconButton(onClick = { onCheckDomain(dom.baseUrl) }) {
+                                        Icon(Icons.Rounded.NetworkCheck, contentDescription = "Kiểm tra kết nối", tint = EmeraldSub)
                                     }
-                                    if (!dom.resolverLink) {
+                                    if (!isActive) {
                                         IconButton(onClick = { onDeleteDomain(dom.id) }) {
                                             Icon(Icons.Rounded.DeleteOutline, contentDescription = "Xóa tên miền")
                                         }
@@ -617,7 +572,7 @@ fun LibraryScreen(
                                         color = if (health.reachable) EmeraldSub else MaterialTheme.colorScheme.error
                                     )
                                 }
-                                if (!dom.resolverLink && !isActive) {
+                                if (!isActive) {
                                     OutlinedButton(
                                         onClick = { onSwitchDomain(dom.baseUrl) },
                                         border = BorderStroke(1.dp, GlassBorder),
@@ -625,8 +580,6 @@ fun LibraryScreen(
                                     ) {
                                         Text("Dùng tên miền này")
                                     }
-                                } else if (dom.resolverLink) {
-                                    StatusBadge("Link tự động cập nhật", AmberPrimary.copy(0.2f), AmberPrimary)
                                 }
                             }
                         }
@@ -646,14 +599,6 @@ fun LibraryScreen(
                                     Text("Trình phát & Chặn quảng cáo", style = MaterialTheme.typography.titleMedium)
                                 }
 
-                                SettingSwitchRow(
-                                    title = "Tự động cập nhật tên miền",
-                                    subtitle = "Tự dò qua bit.ly/hh3d khi nguồn bị chặn",
-                                    checked = preferences.autoResolveDomain,
-                                    onCheckedChange = { checked ->
-                                        onUpdatePreferences { it.copy(autoResolveDomain = checked) }
-                                    }
-                                )
                                 SettingSwitchRow(
                                     title = "Chặn quảng cáo & pop-up WebView",
                                     subtitle = "Chặn cửa sổ mới, catfish và chuyển hướng lạ",
@@ -721,53 +666,6 @@ fun LibraryScreen(
             },
             dismissButton = {
                 TextButton(onClick = { confirmClearHistory = false }) {
-                    Text("Hủy")
-                }
-            }
-        )
-    }
-
-    if (showAddDomainDialog) {
-        var nameInput by remember { mutableStateOf("") }
-        var urlInput by remember { mutableStateOf("https://") }
-        var isResolver by remember { mutableStateOf(false) }
-        AlertDialog(
-            onDismissRequest = { showAddDomainDialog = false },
-            title = { Text("Thêm tên miền dự phòng") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
-                        value = nameInput,
-                        onValueChange = { nameInput = it },
-                        label = { Text("Tên gợi nhớ") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = urlInput,
-                        onValueChange = { urlInput = it },
-                        label = { Text("Địa chỉ URL (https://...)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = isResolver, onCheckedChange = { isResolver = it })
-                        Text("Đây là link rút gọn tự chuyển hướng (vd: bit.ly/...)", style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        onAddDomain(nameInput, urlInput, isResolver)
-                        showAddDomainDialog = false
-                    }
-                ) {
-                    Text("Lưu nguồn")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showAddDomainDialog = false }) {
                     Text("Hủy")
                 }
             }

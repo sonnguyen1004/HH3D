@@ -83,7 +83,6 @@ import com.example.ui.theme.GlassSurface
 fun HomeScreen(
     homeState: UiState<HomeFeed>,
     activeDomain: String,
-    isResolvingDomain: Boolean,
     history: List<WatchHistoryEntity>,
     bookmarks: List<BookmarkEntity>,
     isLoadingMore: Boolean,
@@ -91,7 +90,6 @@ fun HomeScreen(
     onToggleIncognito: () -> Unit,
     onOpenAccount: () -> Unit,
     onRefresh: () -> Unit,
-    onAutoResolveDomain: () -> Unit,
     onOpenDomainSheet: () -> Unit,
     onOpenSearch: () -> Unit,
     onOpenMovie: (MovieCard) -> Unit,
@@ -142,9 +140,9 @@ fun HomeScreen(
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Icon(
-                                imageVector = if (isResolvingDomain) Icons.Rounded.Sync else Icons.Rounded.Language,
+                                imageVector = Icons.Rounded.Language,
                                 contentDescription = "Chọn tên miền",
-                                tint = if (isResolvingDomain) AmberPrimary else EmeraldSub,
+                                tint = EmeraldSub,
                                 modifier = Modifier.size(14.dp)
                             )
                             Text(
@@ -327,7 +325,7 @@ fun HomeScreen(
                                     message = homeState.message,
                                     hint = homeState.causeHint,
                                     onRetry = onRefresh,
-                                    onAutoResolveDomain = onAutoResolveDomain
+                                    onChangeSource = onOpenDomainSheet
                                 )
                             }
                             if (history.isNotEmpty()) {

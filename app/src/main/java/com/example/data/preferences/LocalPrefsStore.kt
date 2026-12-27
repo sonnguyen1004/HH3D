@@ -19,8 +19,7 @@ class LocalPrefsStore(private val context: Context) {
 
     private object Keys {
         val ACTIVE_DOMAIN = stringPreferencesKey("active_domain_url")
-        val RESOLVER_URL = stringPreferencesKey("resolver_url")
-        val AUTO_RESOLVE = booleanPreferencesKey("auto_resolve_domain")
+        val SOURCE_IS_MANUAL = booleanPreferencesKey("source_is_manual")
         val AD_BLOCK = booleanPreferencesKey("ad_block_enabled")
         val AUTO_NEXT = booleanPreferencesKey("auto_next_episode")
         val PREFER_DUBBED = booleanPreferencesKey("prefer_dubbed")
@@ -33,16 +32,8 @@ class LocalPrefsStore(private val context: Context) {
         it[Keys.ACTIVE_DOMAIN] ?: Hh3dCatalogDefaults.DEFAULT_DOMAIN
     }
 
-    val resolverUrlFlow: Flow<String> = context.hh3dPrefs.data.map {
-        it[Keys.RESOLVER_URL] ?: Hh3dCatalogDefaults.AUTO_RESOLVER_SHORTLINK
-    }
-
     val adBlockEnabledFlow: Flow<Boolean> = context.hh3dPrefs.data.map {
         it[Keys.AD_BLOCK] ?: true
-    }
-
-    val autoResolveDomainFlow: Flow<Boolean> = context.hh3dPrefs.data.map {
-        it[Keys.AUTO_RESOLVE] ?: true
     }
 
     val incognitoModeFlow: Flow<Boolean> = context.hh3dPrefs.data.map {
@@ -53,8 +44,6 @@ class LocalPrefsStore(private val context: Context) {
         UserPreferencesEntity(
             id = "local_preferences",
             activeDomainUrl = prefs[Keys.ACTIVE_DOMAIN] ?: Hh3dCatalogDefaults.DEFAULT_DOMAIN,
-            resolverUrl = prefs[Keys.RESOLVER_URL] ?: Hh3dCatalogDefaults.AUTO_RESOLVER_SHORTLINK,
-            autoResolveDomain = prefs[Keys.AUTO_RESOLVE] ?: true,
             adBlockEnabled = prefs[Keys.AD_BLOCK] ?: true,
             autoNextEpisode = prefs[Keys.AUTO_NEXT] ?: true,
             preferDubbed = prefs[Keys.PREFER_DUBBED] ?: false,
@@ -67,11 +56,6 @@ class LocalPrefsStore(private val context: Context) {
     suspend fun getActiveDomain(): String =
         activeDomainFlow.first().ifBlank { Hh3dCatalogDefaults.DEFAULT_DOMAIN }
 
-    suspend fun getResolverUrl(): String =
-        resolverUrlFlow.first().ifBlank { Hh3dCatalogDefaults.AUTO_RESOLVER_SHORTLINK }
-
-    suspend fun isAutoResolveEnabled(): Boolean = autoResolveDomainFlow.first()
-
     suspend fun isIncognitoModeEnabled(): Boolean = incognitoModeFlow.first()
 
     suspend fun setIncognitoMode(enabled: Boolean) {
@@ -83,15 +67,21 @@ class LocalPrefsStore(private val context: Context) {
         context.hh3dPrefs.edit { it[Keys.ACTIVE_DOMAIN] = normalized }
     }
 
-    suspend fun setResolverUrl(url: String) {
-        val trimmed = url.trim().ifBlank { Hh3dCatalogDefaults.AUTO_RESOLVER_SHORTLINK }
-        context.hh3dPrefs.edit { it[Keys.RESOLVER_URL] = trimmed }
+    /**
+     * Older versions let a short link choose the source, so the stored address can't be trusted.
+     * Runs once: returns to the default source and leaves later choices to the user.
+     */
+    suspend fun dropAutoDetectedSource() {
+        context.hh3dPrefs.edit { prefs ->
+            if (prefs[Keys.SOURCE_IS_MANUAL] != true) {
+                prefs[Keys.ACTIVE_DOMAIN] = Hh3dCatalogDefaults.DEFAULT_DOMAIN
+                prefs[Keys.SOURCE_IS_MANUAL] = true
+            }
+        }
     }
 
+    /** Never writes the source address: only [setActiveDomain] may change it. */
     suspend fun updateSettings(
-        activeDomainUrl: String,
-        resolverUrl: String,
-        autoResolveDomain: Boolean,
         adBlockEnabled: Boolean,
         autoNextEpisode: Boolean,
         preferDubbed: Boolean,
@@ -100,9 +90,6 @@ class LocalPrefsStore(private val context: Context) {
         recentSearches: List<String>? = null
     ) {
         context.hh3dPrefs.edit { prefs ->
-            prefs[Keys.ACTIVE_DOMAIN] = Hh3dCatalogDefaults.normalizeOrigin(activeDomainUrl)
-            prefs[Keys.RESOLVER_URL] = resolverUrl.trim().ifBlank { Hh3dCatalogDefaults.AUTO_RESOLVER_SHORTLINK }
-            prefs[Keys.AUTO_RESOLVE] = autoResolveDomain
             prefs[Keys.AD_BLOCK] = adBlockEnabled
             prefs[Keys.AUTO_NEXT] = autoNextEpisode
             prefs[Keys.PREFER_DUBBED] = preferDubbed
@@ -122,15 +109,7 @@ class LocalPrefsStore(private val context: Context) {
     }
 
     suspend fun savePreferencesEntity(entity: UserPreferencesEntity) {
-        val safeDomain = Hh3dCatalogDefaults.normalizeOrigin(entity.activeDomainUrl).take(250)
-        val safeResolver = entity.resolverUrl.trim()
-            .takeIf { it.startsWith("http://") || it.startsWith("https://") }
-            ?.take(250)
-            ?: Hh3dCatalogDefaults.AUTO_RESOLVER_SHORTLINK
         updateSettings(
-            activeDomainUrl = safeDomain,
-            resolverUrl = safeResolver,
-            autoResolveDomain = entity.autoResolveDomain,
             adBlockEnabled = entity.adBlockEnabled,
             autoNextEpisode = entity.autoNextEpisode,
             preferDubbed = entity.preferDubbed,

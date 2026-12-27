@@ -14,6 +14,8 @@ import com.example.data.model.MovieCard
 import com.example.data.model.PlayerMode
 import com.example.data.model.RankPeriod
 import com.example.data.model.ScheduleDay
+import com.example.data.model.SourceAddress
+import com.example.data.model.SourceMovedException
 import com.example.data.model.UiState
 import com.example.data.model.UserPreferencesEntity
 import com.example.data.model.WatchHistoryEntity
@@ -21,6 +23,8 @@ import com.example.data.preferences.LocalPrefsStore
 import com.example.data.scraper.Hh3dRepository
 import com.example.data.web.Hh3dWebSessionStore
 import com.example.data.web.Hh3dWebSyncClient
+import com.example.data.web.SavedLogin
+import com.example.data.web.SavedLoginStore
 import com.example.data.web.WebAccountSession
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
@@ -40,6 +44,12 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
+/** Progress of the "Đổi nguồn" form. */
+data class SourceChangeState(val isChecking: Boolean = false, val error: String? = null)
+
+/** Asks before the saved password is sent to a source it has not been used on. */
+data class ReloginPrompt(val origin: String, val username: String)
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class MainAppViewModel(
     private val userRepo: Hh3dHybridUserDataSource,
@@ -47,7 +57,8 @@ class MainAppViewModel(
     private val prefsStore: LocalPrefsStore,
     private val webSessionStore: Hh3dWebSessionStore,
     private val webSyncClient: Hh3dWebSyncClient,
-    private val localRoomSource: LocalRoomDataSource
+    private val localRoomSource: LocalRoomDataSource,
+    private val savedLoginStore: SavedLoginStore
 ) : ViewModel() {
 
     private val _toastEvents = MutableSharedFlow<String>(extraBufferCapacity = 4)
@@ -133,8 +144,11 @@ class MainAppViewModel(
     private val _domainHealthMap = MutableStateFlow<Map<String, DomainCheckResult>>(emptyMap())
     val domainHealthMap: StateFlow<Map<String, DomainCheckResult>> = _domainHealthMap.asStateFlow()
 
-    private val _isResolvingDomain = MutableStateFlow(false)
-    val isResolvingDomain: StateFlow<Boolean> = _isResolvingDomain.asStateFlow()
+    private val _sourceChange = MutableStateFlow(SourceChangeState())
+    val sourceChange: StateFlow<SourceChangeState> = _sourceChange.asStateFlow()
+
+    private val _reloginPrompt = MutableStateFlow<ReloginPrompt?>(null)
+    val reloginPrompt: StateFlow<ReloginPrompt?> = _reloginPrompt.asStateFlow()
 
     // --- Home Feed ---
     private val _homeState = MutableStateFlow<UiState<HomeFeed>>(UiState.Loading)
@@ -174,43 +188,15 @@ class MainAppViewModel(
 
     init {
         viewModelScope.launch {
-            hh3dRepo.domainStatusNotice.collect { notice ->
-                if (!notice.isNullOrBlank()) {
-                    _toastEvents.emit(notice)
-                    hh3dRepo.clearDomainNotice()
-                }
-            }
-        }
-        viewModelScope.launch {
-            webSyncClient.restoreSavedCookiesIfPresent()
+            prefsStore.dropAutoDetectedSource()
             userRepo.ensureDefaultDomains()
-            val storedDomain = prefsStore.getActiveDomain()
-            val safeInitial = if (storedDomain.contains("hoathinh3d.ee", ignoreCase = true)) {
-                Hh3dCatalogDefaults.DEFAULT_DOMAIN
-            } else {
-                storedDomain
+            val source = prefsStore.getActiveDomain()
+            hh3dRepo.syncInitialDomain(source)
+            val session = webSessionStore.getSession()
+            if (session.isConnected && session.cookieOrigin != source) {
+                endWebSession()
             }
-            hh3dRepo.syncInitialDomain(safeInitial)
-            if (storedDomain != safeInitial) {
-                syncActiveDomainToCloud(safeInitial)
-            }
-            // Always resolve bit.ly/hh3d on startup if enabled
-            if (prefsStore.isAutoResolveEnabled()) {
-                val resolved = hh3dRepo.autoUpdateDomainFromShortlink()
-                val newOrigin = resolved.resolvedUrl
-                if (!newOrigin.isNullOrBlank() &&
-                    resolved.reachable &&
-                    newOrigin != Hh3dCatalogDefaults.normalizeOrigin(prefsStore.getResolverUrl())
-                ) {
-                    _domainHealthMap.value = _domainHealthMap.value + (resolved.url to resolved)
-                    userRepo.upsertDomainMirror(
-                        name = "Tự dò từ bit.ly/hh3d (${newOrigin.removePrefix("https://").removePrefix("http://")})",
-                        rawUrl = newOrigin,
-                        resolverLink = false
-                    )
-                    syncActiveDomainToCloud(newOrigin)
-                }
-            }
+            webSyncClient.restoreSavedCookiesIfPresent()
             if (webSessionStore.getSession().isConnected) {
                 launch { userRepo.refreshWebSync(force = true) }
             }
@@ -229,12 +215,11 @@ class MainAppViewModel(
             hh3dRepo.fetchHomeFeed(page = 1)
                 .onSuccess { feed ->
                     _homeState.value = UiState.Success(feed)
-                    syncActiveDomainToCloud(feed.domainUrl)
                 }
                 .onFailure { err ->
                     _homeState.value = UiState.Error(
                         message = err.localizedMessage ?: "Không thể kết nối tới nguồn phim.",
-                        causeHint = "Thử tự động cập nhật tên miền qua bit.ly/hh3d hoặc chọn nguồn dự phòng."
+                        causeHint = "Nếu trang đã đổi tên miền, nhấn Đổi nguồn và nhập địa chỉ mới."
                     )
                 }
         }
@@ -274,7 +259,7 @@ class MainAppViewModel(
                 .onFailure { err ->
                     _scheduleState.value = UiState.Error(
                         message = err.localizedMessage ?: "Không tải được lịch chiếu tuần.",
-                        causeHint = "Kiểm tra kết nối hoặc nhấn Cập nhật từ bit.ly/hh3d."
+                        causeHint = "Kiểm tra kết nối, hoặc nhấn Đổi nguồn để nhập địa chỉ mới."
                     )
                 }
         }
@@ -391,33 +376,7 @@ class MainAppViewModel(
         }
     }
 
-    // --- Domain & Auto-Resolver (bit.ly/hh3d) Actions ---
-    fun resolveDomainViaShortlink(customResolver: String? = null) {
-        if (_isResolvingDomain.value) return
-        viewModelScope.launch {
-            _isResolvingDomain.value = true
-            val result = hh3dRepo.autoUpdateDomainFromShortlink(customResolver)
-            _domainHealthMap.value = _domainHealthMap.value + (result.url to result)
-            val resolved = result.resolvedUrl
-            if (!resolved.isNullOrBlank() && result.reachable) {
-                userRepo.upsertDomainMirror(
-                    name = "Tự dò (${resolved.removePrefix("https://").removePrefix("http://")})",
-                    rawUrl = resolved,
-                    resolverLink = false
-                )
-                syncActiveDomainToCloud(resolved)
-                _toastEvents.emit(result.message)
-                loadHome(forceRefresh = true)
-                loadSchedule(forceRefresh = true)
-                loadExplore()
-                loadRankings(_rankPeriod.value)
-            } else {
-                _toastEvents.emit(result.message.ifBlank { "Không tìm được tên miền mới." })
-            }
-            _isResolvingDomain.value = false
-        }
-    }
-
+    // --- Source (entered by hand) ---
     fun checkDomain(url: String) {
         viewModelScope.launch {
             val res = hh3dRepo.checkDomainHealth(url)
@@ -426,36 +385,79 @@ class MainAppViewModel(
         }
     }
 
-    fun switchActiveDomain(url: String) {
+    fun clearSourceChangeError() {
+        _sourceChange.value = SourceChangeState()
+    }
+
+    /** Checks the address the user entered and only then makes it the source. */
+    fun changeSource(rawAddress: String, onChanged: () -> Unit = {}) {
+        if (_sourceChange.value.isChecking) return
         viewModelScope.launch {
-            val normalized = Hh3dCatalogDefaults.normalizeOrigin(url)
-            hh3dRepo.switchDomain(normalized)
-            syncActiveDomainToCloud(normalized)
-            _toastEvents.emit("Đã chuyển nguồn sang $normalized")
-            loadHome(forceRefresh = true)
-            loadSchedule(forceRefresh = true)
-            loadExplore()
-            loadRankings(_rankPeriod.value)
+            _sourceChange.value = SourceChangeState(isChecking = true)
+            val error = tryChangeSource(rawAddress)
+            _sourceChange.value = SourceChangeState(error = error)
+            if (error == null) onChanged() else _toastEvents.emit(error)
         }
     }
 
-    fun addDomainMirror(name: String, rawUrl: String, isResolver: Boolean) {
+    /** Returns null when the source was changed, or the message to show. */
+    private suspend fun tryChangeSource(rawAddress: String): String? {
+        val entered = SourceAddress.parse(rawAddress).getOrElse { return it.message ?: "Tên miền không hợp lệ." }
+        val check = hh3dRepo.checkDomainHealth(entered)
+        _domainHealthMap.value = _domainHealthMap.value + (entered to check)
+        val landed = check.resolvedUrl ?: entered
+        if (!SourceAddress.isSameSite(landed, entered)) return SourceMovedException(landed).message
+        if (!check.reachable) return "Không dùng được ${SourceAddress.hostOf(entered)}. ${check.message}"
+        if (!check.looksLikeSource) {
+            return "${SourceAddress.hostOf(entered)} không phải trang HH3D. Hãy kiểm tra lại tên miền."
+        }
+        // Same website under "www.": keep the form the site itself uses.
+        val origin = SourceAddress.parse(landed).getOrElse { return it.message }
+
+        val changed = origin != prefsStore.getActiveDomain()
+        userRepo.upsertDomainMirror(SourceAddress.hostOf(origin), origin)
+        hh3dRepo.switchDomain(origin)
+        if (changed) offerRelogin(origin)
+        _toastEvents.emit("Đang dùng nguồn ${SourceAddress.hostOf(origin)}")
+        loadHome(forceRefresh = true)
+        loadSchedule(forceRefresh = true)
+        loadExplore()
+        loadRankings(_rankPeriod.value)
+        return null
+    }
+
+    /** The old session belongs to the old source, so it ends here; the saved password waits for a yes. */
+    private suspend fun offerRelogin(origin: String) {
+        val hadSession = webSessionStore.getSession().isConnected
+        endWebSession()
+        val saved = savedLoginStore.load()
+        when {
+            saved != null -> _reloginPrompt.value = ReloginPrompt(origin, saved.username)
+            hadSession -> _toastEvents.emit("Hãy đăng nhập lại trên nguồn mới.")
+        }
+    }
+
+    private suspend fun endWebSession() {
+        webSyncClient.logout()
+        userRepo.resetWebCache()
+    }
+
+    fun dismissRelogin() {
+        _reloginPrompt.value = null
+    }
+
+    fun confirmRelogin() {
+        val prompt = _reloginPrompt.value ?: return
+        _reloginPrompt.value = null
         viewModelScope.launch {
-            val trimmed = rawUrl.trim()
-            if (!trimmed.startsWith("https://") && !trimmed.startsWith("http://")) {
-                _toastEvents.emit("Tên miền phải bắt đầu bằng https:// hoặc http://")
-                return@launch
-            }
-            userRepo.upsertDomainMirror(name, trimmed, isResolver)
-                .onSuccess {
-                    if (isResolver) {
-                        prefsStore.setResolverUrl(trimmed)
-                        updatePreferences { it.copy(resolverUrl = trimmed) }
-                    }
-                    _toastEvents.emit("Đã lưu tên miền mới.")
+            val saved = savedLoginStore.load() ?: return@launch
+            webSyncClient.loginWithPassword(prompt.origin, saved.username, saved.password)
+                .onSuccess { session ->
+                    userRepo.refreshWebSync(force = true)
+                    _toastEvents.emit("Đã đăng nhập lại: ${session.username}")
                 }
-                .onFailure {
-                    _toastEvents.emit("Không thể lưu tên miền: ${it.localizedMessage}")
+                .onFailure { err ->
+                    _toastEvents.emit(err.localizedMessage ?: "Đăng nhập lại thất bại.")
                 }
         }
     }
@@ -472,9 +474,6 @@ class MainAppViewModel(
         viewModelScope.launch {
             val updated = transform(preferencesState.value)
             prefsStore.updateSettings(
-                activeDomainUrl = updated.activeDomainUrl,
-                resolverUrl = updated.resolverUrl,
-                autoResolveDomain = updated.autoResolveDomain,
                 adBlockEnabled = updated.adBlockEnabled,
                 autoNextEpisode = updated.autoNextEpisode,
                 preferDubbed = updated.preferDubbed,
@@ -501,13 +500,23 @@ class MainAppViewModel(
         _webAuthError.value = null
     }
 
-    fun loginWebWithPassword(username: String, password: String, onSuccess: () -> Unit) {
+    fun loginWebWithPassword(
+        origin: String,
+        username: String,
+        password: String,
+        remember: Boolean,
+        onSuccess: () -> Unit
+    ) {
         if (_isWebAuthLoading.value) return
         viewModelScope.launch {
             _isWebAuthLoading.value = true
             _webAuthError.value = null
-            webSyncClient.loginWithPassword(username, password)
+            webSyncClient.loginWithPassword(Hh3dCatalogDefaults.normalizeOrigin(origin), username, password)
                 .onSuccess { session ->
+                    // Saving is a convenience: a phone without a working keystore still signs in.
+                    runCatching {
+                        if (remember) savedLoginStore.save(SavedLogin(username.trim(), password)) else savedLoginStore.clear()
+                    }.onFailure { _toastEvents.emit("Đã đăng nhập, nhưng máy không lưu được mật khẩu.") }
                     userRepo.refreshWebSync(force = true)
                     _toastEvents.emit("Đã kết nối tài khoản web ${session.username} • Đồng bộ 2 chiều.")
                     onSuccess()
@@ -603,10 +612,10 @@ class MainAppViewModel(
 
     fun logoutWebAccount() {
         viewModelScope.launch {
-            webSyncClient.logout()
-            userRepo.resetWebCache()
+            savedLoginStore.clear()
+            endWebSession()
             syncRetryTrigger.value += 1
-            _toastEvents.emit("Đã đăng xuất tài khoản hoathinh3d.si.")
+            _toastEvents.emit("Đã đăng xuất và xóa mật khẩu đã lưu trên máy.")
         }
     }
 
@@ -624,11 +633,5 @@ class MainAppViewModel(
                 _toastEvents.emit("Đang dùng dữ liệu lưu trên thiết bị.")
             }
         }
-    }
-
-    private suspend fun syncActiveDomainToCloud(origin: String) {
-        val normalized = Hh3dCatalogDefaults.normalizeOrigin(origin)
-        prefsStore.setActiveDomain(normalized)
-        userRepo.updateActiveDomain(normalized)
     }
 }

@@ -167,33 +167,18 @@ class LocalRoomDataSource(
 
     override fun observeDomains(): Flow<List<DomainMirrorEntity>> =
         domainDao.observeAll().map { rows ->
-            rows.map { it.toEntity() }.sortedWith(
-                compareByDescending<DomainMirrorEntity> { it.resolverLink }
-                    .thenBy { it.name.lowercase() }
-            )
+            rows.map { it.toEntity() }.sortedBy { it.name.lowercase() }
         }
 
     override suspend fun ensureDefaultDomains(): Result<Unit> {
         return try {
-            val now = System.currentTimeMillis()
-            val defaults = listOf(
-                LocalDomainRow(
-                    id = "bitly_hh3d",
-                    name = "Link tự động (bit.ly/hh3d)",
-                    baseUrl = Hh3dCatalogDefaults.AUTO_RESOLVER_SHORTLINK,
-                    resolverLink = true,
-                    enabled = true,
-                    createdAtMs = now,
-                    updatedAtMs = now
-                )
-            )
-            for (row in defaults) {
-                if (domainDao.getById(row.id) == null) {
-                    domainDao.upsert(row)
-                }
+            // Sources that older versions added from a short link are not the user's choice.
+            domainDao.deleteAutoDetected()
+            val origin = Hh3dCatalogDefaults.DEFAULT_DOMAIN
+            val id = Hh3dCatalogDefaults.sanitizeId(origin.removePrefix("https://"))
+            if (domainDao.getById(id) == null) {
+                upsertDomainMirror("HoatHinh3D", origin).getOrThrow()
             }
-            // Remove deprecated hoathinh3d.ee mirror if it existed previously
-            domainDao.deleteById("hh3d_ee")
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -204,15 +189,9 @@ class LocalRoomDataSource(
 
     override suspend fun upsertDomainMirror(
         name: String,
-        rawUrl: String,
-        resolverLink: Boolean
+        rawUrl: String
     ): Result<Unit> {
-        val normalized = Hh3dCatalogDefaults.normalizeOrigin(rawUrl)
-        val fullUrl = if (resolverLink) {
-            rawUrl.trim().ifBlank { Hh3dCatalogDefaults.AUTO_RESOLVER_SHORTLINK }
-        } else {
-            normalized
-        }
+        val fullUrl = Hh3dCatalogDefaults.normalizeOrigin(rawUrl)
         val docId = Hh3dCatalogDefaults.sanitizeId(
             fullUrl.removePrefix("https://").removePrefix("http://")
         )
@@ -230,7 +209,7 @@ class LocalRoomDataSource(
                     id = docId,
                     name = safeName,
                     baseUrl = fullUrl.take(250),
-                    resolverLink = resolverLink,
+                    resolverLink = false,
                     enabled = true,
                     createdAtMs = existing?.createdAtMs ?: now,
                     updatedAtMs = now
@@ -395,7 +374,6 @@ class LocalRoomDataSource(
         id = id,
         name = name,
         baseUrl = baseUrl,
-        resolverLink = resolverLink,
         enabled = enabled,
         createdAt = Timestamp(Date(createdAtMs)),
         updatedAt = Timestamp(Date(updatedAtMs))

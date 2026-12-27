@@ -14,6 +14,9 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.ui.semantics.Role
+import androidx.compose.material3.Checkbox
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -98,12 +101,13 @@ fun Hh3dWebAuthSheet(
     isLoading: Boolean,
     errorMessage: String?,
     onDismiss: () -> Unit,
-    onPasswordLogin: (username: String, password: String) -> Unit,
+    onPasswordLogin: (username: String, password: String, remember: Boolean) -> Unit,
     onWebViewCookiesCaptured: (origin: String, cookieHeader: String) -> Unit,
     onResolveGoogleOAuthUrl: suspend (origin: String) -> String? = { null }
 ) {
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var rememberPassword by remember { mutableStateOf(true) }
     var showPassword by remember { mutableStateOf(false) }
     var showGoogleWebDialog by remember { mutableStateOf(false) }
 
@@ -123,7 +127,7 @@ fun Hh3dWebAuthSheet(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Text(
-                text = "Đăng nhập tài khoản HH3D",
+                text = "Đăng nhập $hostLabel",
                 style = MaterialTheme.typography.titleLarge,
                 color = MaterialTheme.colorScheme.onSurface
             )
@@ -207,7 +211,7 @@ fun Hh3dWebAuthSheet(
                 keyboardActions = KeyboardActions(
                     onDone = {
                         if (!isLoading && username.isNotBlank() && password.isNotBlank()) {
-                            onPasswordLogin(username, password)
+                            onPasswordLogin(username, password, rememberPassword)
                         }
                     }
                 ),
@@ -215,6 +219,30 @@ fun Hh3dWebAuthSheet(
                     .fillMaxWidth()
                     .testTag("web_login_password_input")
             )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .toggleable(
+                        value = rememberPassword,
+                        enabled = !isLoading,
+                        role = Role.Checkbox,
+                        onValueChange = { rememberPassword = it }
+                    )
+                    .testTag("web_login_remember_password"),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Checkbox(checked = rememberPassword, onCheckedChange = null, enabled = !isLoading)
+                Spacer(modifier = Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Lưu mật khẩu trên máy này", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "Được mã hóa. Dùng để đăng nhập lại khi bạn đổi nguồn.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
 
             if (!errorMessage.isNullOrBlank()) {
                 Surface(
@@ -233,7 +261,7 @@ fun Hh3dWebAuthSheet(
             }
 
             OutlinedButton(
-                onClick = { onPasswordLogin(username, password) },
+                onClick = { onPasswordLogin(username, password, rememberPassword) },
                 enabled = !isLoading && username.isNotBlank() && password.isNotBlank(),
                 border = BorderStroke(1.dp, AmberPrimary.copy(alpha = 0.65f)),
                 shape = RoundedCornerShape(12.dp),

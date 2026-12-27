@@ -65,7 +65,7 @@ class DetailPlayerViewModel(
                 .onFailure { err ->
                     _detailState.value = UiState.Error(
                         message = err.localizedMessage ?: "Không thể tải thông tin phim.",
-                        causeHint = "Bạn có thể thử đổi tên miền từ bit.ly/hh3d hoặc mở trực tiếp bằng WebView."
+                        causeHint = "Nếu trang đã đổi tên miền, nhấn Đổi nguồn và nhập địa chỉ mới."
                     )
                 }
         }

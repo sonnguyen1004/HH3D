@@ -56,7 +56,7 @@ fun AdBlockingWebViewPlayer(
     onAdBlocked: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val isFullSitePage = remember(url) { AdBlockFilter.isHh3dWatchPageUrl(url) }
+    val isFullSitePage = remember(url) { AdBlockFilter.isWatchPageUrl(url, referer) }
     var isLoading by remember(url) { mutableStateOf(true) }
     var isFrameIsolated by remember(url) { mutableStateOf(!isFullSitePage) }
     val sourceHost = remember(url) { runCatching { URI(url).host?.lowercase().orEmpty() }.getOrDefault("") }
@@ -79,7 +79,7 @@ fun AdBlockingWebViewPlayer(
 
     fun injectIsolation(view: WebView?, currentUrl: String?, runFullPin: Boolean) {
         val checkUrl = currentUrl ?: url
-        if (AdBlockFilter.isHh3dWatchPageUrl(checkUrl)) {
+        if (AdBlockFilter.isWatchPageUrl(checkUrl, referer)) {
             view?.evaluateJavascript(AdBlockFilter.PLAYER_ISOLATION_PREHIDE_JS, null)
             if (runFullPin) {
                 view?.evaluateJavascript(AdBlockFilter.PLAYER_ISOLATION_JS) { result ->
@@ -145,7 +145,7 @@ fun AdBlockingWebViewPlayer(
     LaunchedEffect(reloadTrigger) {
         if (reloadTrigger > 0) {
             isLoading = true
-            isFrameIsolated = !AdBlockFilter.isHh3dWatchPageUrl(url)
+            isFrameIsolated = !AdBlockFilter.isWatchPageUrl(url, referer)
             webViewRef?.reload()
         }
     }
@@ -255,7 +255,7 @@ fun AdBlockingWebViewPlayer(
 
                         override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                             isLoading = true
-                            val pageIsWatchSite = AdBlockFilter.isHh3dWatchPageUrl(url.orEmpty())
+                            val pageIsWatchSite = AdBlockFilter.isWatchPageUrl(url.orEmpty(), referer)
                             if (pageIsWatchSite) {
                                 isFrameIsolated = false
                             }

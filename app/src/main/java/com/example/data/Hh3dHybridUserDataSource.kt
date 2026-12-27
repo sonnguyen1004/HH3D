@@ -314,9 +314,8 @@ class Hh3dHybridUserDataSource(
 
     override suspend fun upsertDomainMirror(
         name: String,
-        rawUrl: String,
-        resolverLink: Boolean
-    ): Result<Unit> = baseSource.upsertDomainMirror(name, rawUrl, resolverLink)
+        rawUrl: String
+    ): Result<Unit> = baseSource.upsertDomainMirror(name, rawUrl)
 
     override suspend fun deleteDomainMirror(docIdRaw: String): Result<Unit> =
         baseSource.deleteDomainMirror(docIdRaw)

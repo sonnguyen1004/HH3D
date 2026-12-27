@@ -57,7 +57,7 @@ fun ScheduleScreen(
     bookmarks: List<BookmarkEntity>,
     onSelectDay: (ScheduleDay) -> Unit,
     onRefresh: () -> Unit,
-    onAutoResolveDomain: () -> Unit,
+    onChangeSource: () -> Unit,
     onOpenMovie: (MovieCard) -> Unit,
     onToggleBookmark: (MovieCard) -> Unit,
     modifier: Modifier = Modifier
@@ -171,7 +171,7 @@ fun ScheduleScreen(
                                 message = state.message,
                                 hint = state.causeHint,
                                 onRetry = onRefresh,
-                                onAutoResolveDomain = onAutoResolveDomain
+                                onChangeSource = onChangeSource
                             )
                         }
                     }

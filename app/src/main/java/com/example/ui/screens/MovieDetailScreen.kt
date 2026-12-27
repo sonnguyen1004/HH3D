@@ -94,7 +94,7 @@ fun MovieDetailScreen(
     historyItem: WatchHistoryEntity?,
     onBack: () -> Unit,
     onRetry: () -> Unit,
-    onAutoResolveDomain: () -> Unit,
+    onChangeSource: () -> Unit,
     onToggleBookmark: (MovieDetail) -> Unit,
     onPlayEpisode: (MovieDetail, EpisodeItem, Int) -> Unit,
     onGenreClick: (String) -> Unit,
@@ -152,7 +152,7 @@ fun MovieDetailScreen(
                         message = detailState.message,
                         hint = detailState.causeHint,
                         onRetry = onRetry,
-                        onAutoResolveDomain = onAutoResolveDomain
+                        onChangeSource = onChangeSource
                     )
                 }
             }
