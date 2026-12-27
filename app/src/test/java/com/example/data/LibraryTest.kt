@@ -6,7 +6,6 @@ import com.example.data.model.Library
 import com.example.data.model.LibrarySort
 import com.example.data.model.MovieCard
 import com.example.data.model.WatchHistoryEntity
-import com.google.firebase.Timestamp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -53,10 +52,10 @@ class LibraryTest {
     @Test
     fun `search ignores accents and sorting follows the choice`() {
         fun saved(slug: String, title: String, followedAt: Long) =
-            BookmarkEntity(slug = slug, title = title, latestEpisode = "Tập 5", createdAt = Timestamp(followedAt, 0))
+            BookmarkEntity(slug = slug, title = title, latestEpisode = "Tập 5", createdAtMs = followedAt)
         val watched = listOf(
-            WatchHistoryEntity(slug = "b", episodeLabel = "Tập 4", updatedAt = Timestamp(10, 0)),
-            WatchHistoryEntity(slug = "c", episodeLabel = "Tập 5", updatedAt = Timestamp(20, 0))
+            WatchHistoryEntity(slug = "b", episodeLabel = "Tập 4", updatedAtMs = 10),
+            WatchHistoryEntity(slug = "c", episodeLabel = "Tập 5", updatedAtMs = 20)
         )
         val movies = Library.followed(
             listOf(saved("a", "Đấu La Đại Lục", 3), saved("b", "Mục Thần Ký", 1), saved("c", "Ái Tình", 2)), watched, emptyMap()

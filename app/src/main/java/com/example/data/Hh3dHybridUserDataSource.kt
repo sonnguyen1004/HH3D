@@ -10,7 +10,6 @@ import com.example.data.preferences.LocalPrefsStore
 import com.example.data.scraper.Hh3dParser
 import com.example.data.web.Hh3dWebSessionStore
 import com.example.data.web.Hh3dWebSyncClient
-import com.google.firebase.Timestamp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -24,7 +23,6 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import java.util.Date
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class Hh3dHybridUserDataSource(
@@ -122,7 +120,7 @@ class Hh3dHybridUserDataSource(
         return res.onSuccess { added ->
             val current = webBookmarks.value.orEmpty()
             webBookmarks.value = if (added) {
-                val now = Timestamp(Date())
+                val now = System.currentTimeMillis()
                 val item = BookmarkEntity(
                     id = slug,
                     slug = slug,
@@ -133,8 +131,8 @@ class Hh3dHybridUserDataSource(
                     audioType = movie.audioType.ifBlank { "Vietsub" },
                     sourceDomain = sourceDomain,
                     postId = existingPostId,
-                    createdAt = now,
-                    updatedAt = now
+                    createdAtMs = now,
+                    updatedAtMs = now
                 )
                 listOf(item) + current.filterNot { it.slug == slug }
             } else {
@@ -226,7 +224,7 @@ class Hh3dHybridUserDataSource(
         val finalPos = if (keepOld) existing!!.positionMs else positionMs.coerceIn(0L, 86400000L)
         val finalDur = if (keepOld) existing!!.durationMs else durationMs.coerceIn(0L, 86400000L)
         val finalCompleted = if (keepOld) existing!!.completed else completed
-        val nowTs = Timestamp(Date())
+        val nowMs = System.currentTimeMillis()
 
         val updatedItem = WatchHistoryEntity(
             id = slug,
@@ -244,8 +242,8 @@ class Hh3dHybridUserDataSource(
             completed = finalCompleted,
             postId = existing?.postId ?: 0,
             webHistoryId = existing?.webHistoryId.orEmpty(),
-            createdAt = existing?.createdAt ?: nowTs,
-            updatedAt = nowTs
+            createdAtMs = existing?.createdAtMs ?: nowMs,
+            updatedAtMs = nowMs
         )
         webHistory.value = listOf(updatedItem) + currentList.filterNot { it.slug == slug }
 

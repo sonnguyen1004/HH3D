@@ -30,7 +30,6 @@ import com.example.data.web.Hh3dWebSyncClient
 import com.example.data.web.SavedLogin
 import com.example.data.web.SavedLoginStore
 import com.example.data.web.WebAccountSession
-import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -105,9 +104,8 @@ class MainAppViewModel(
             userRepo.observeBookmarks()
                 .map<List<BookmarkEntity>, UiState<List<BookmarkEntity>>> { UiState.Success(it) }
                 .catch { err ->
-                    val fs = generateSequence(err) { it.cause }.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
-                    if (fs == null && err is CancellationException) throw err
-                    emit(UiState.Error((fs ?: err).message ?: "Không thể tải danh sách theo dõi."))
+                    if (err is CancellationException) throw err
+                    emit(UiState.Error(err.message ?: "Không thể tải danh sách theo dõi."))
                 }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
@@ -117,9 +115,8 @@ class MainAppViewModel(
             userRepo.observeHistory()
                 .map<List<WatchHistoryEntity>, UiState<List<WatchHistoryEntity>>> { UiState.Success(it) }
                 .catch { err ->
-                    val fs = generateSequence(err) { it.cause }.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
-                    if (fs == null && err is CancellationException) throw err
-                    emit(UiState.Error((fs ?: err).message ?: "Không thể tải lịch sử xem."))
+                    if (err is CancellationException) throw err
+                    emit(UiState.Error(err.message ?: "Không thể tải lịch sử xem."))
                 }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
@@ -129,9 +126,8 @@ class MainAppViewModel(
             userRepo.observeDomains()
                 .map<List<DomainMirrorEntity>, UiState<List<DomainMirrorEntity>>> { UiState.Success(it) }
                 .catch { err ->
-                    val fs = generateSequence(err) { it.cause }.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
-                    if (fs == null && err is CancellationException) throw err
-                    emit(UiState.Error((fs ?: err).message ?: "Không thể tải danh sách tên miền."))
+                    if (err is CancellationException) throw err
+                    emit(UiState.Error(err.message ?: "Không thể tải danh sách tên miền."))
                 }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
@@ -140,8 +136,7 @@ class MainAppViewModel(
         .flatMapLatest {
             userRepo.observePreferences()
                 .catch { err ->
-                    val fs = generateSequence(err) { it.cause }.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
-                    if (fs == null && err is CancellationException) throw err
+                    if (err is CancellationException) throw err
                     emit(UserPreferencesEntity())
                 }
         }

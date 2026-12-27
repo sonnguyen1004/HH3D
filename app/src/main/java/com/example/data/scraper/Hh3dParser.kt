@@ -12,13 +12,11 @@ import com.example.data.model.MovieDetail
 import com.example.data.model.ResolvedStream
 import com.example.data.model.ScheduleDay
 import com.example.data.model.WatchHistoryEntity
-import com.google.firebase.Timestamp
 import org.json.JSONObject
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 import java.net.URI
-import java.util.Date
 
 data class Hh3dWebPageMeta(
     val loggedIn: Boolean = false,
@@ -816,7 +814,7 @@ object Hh3dParser {
             }
             val completed = durMs > 0L && posMs >= (durMs * 0.95).toLong()
             val svIdx = extractServerIndexFromUrl(cleanEpisodeUrl, 1)
-            val ts = Timestamp(Date(now - index * 1000L))
+            val ts = now - index * 1000L
 
             WatchHistoryEntity(
                 id = movieSlug,
@@ -834,8 +832,8 @@ object Hh3dParser {
                 completed = completed,
                 postId = postId,
                 webHistoryId = historyId,
-                createdAt = ts,
-                updatedAt = ts
+                createdAtMs = ts,
+                updatedAtMs = ts
             )
         }.distinctBy { it.slug }
     }
@@ -862,7 +860,7 @@ object Hh3dParser {
             if (title.isBlank()) return@mapIndexedNotNull null
             val posterUrl = resolveImageUrl(card.selectFirst(".hh3d-follow-card__thumb img"), origin)
             val latestEp = card.selectFirst(".hh3d-follow-card__ep")?.text()?.trim().orEmpty()
-            val ts = Timestamp(Date(now - index * 1000L))
+            val ts = now - index * 1000L
 
             BookmarkEntity(
                 id = slug,
@@ -874,8 +872,8 @@ object Hh3dParser {
                 audioType = "Vietsub",
                 sourceDomain = origin,
                 postId = postId,
-                createdAt = ts,
-                updatedAt = ts
+                createdAtMs = ts,
+                updatedAtMs = ts
             )
         }.distinctBy { it.slug }
     }

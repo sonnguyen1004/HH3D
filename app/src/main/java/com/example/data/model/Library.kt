@@ -57,11 +57,11 @@ object Library {
 
     fun arrange(movies: List<FollowedMovie>, query: String, sort: LibrarySort): List<FollowedMovie> {
         val found = movies.filter { matches(it.bookmark.title, query) }
-        val watchedAt = { it: FollowedMovie -> it.lastWatched?.updatedAt?.toDate()?.time ?: 0L }
+        val watchedAt = { it: FollowedMovie -> it.lastWatched?.updatedAtMs ?: 0L }
         return when (sort) {
             LibrarySort.NEW_EPISODES -> found.sortedByDescending { it.newEpisodes > 0 }
             LibrarySort.LAST_WATCHED -> found.sortedByDescending(watchedAt)
-            LibrarySort.FOLLOWED -> found.sortedByDescending { it.bookmark.createdAt?.toDate()?.time ?: 0L }
+            LibrarySort.FOLLOWED -> found.sortedByDescending { it.bookmark.createdAtMs ?: 0L }
             LibrarySort.TITLE -> {
                 val collator = Collator.getInstance(Locale("vi", "VN"))
                 found.sortedWith { a, b -> collator.compare(a.bookmark.title, b.bookmark.title) }

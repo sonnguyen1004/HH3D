@@ -55,7 +55,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.example.data.firebase.findActivity
+import com.example.ui.findActivity
 import com.example.data.player.WebPlayerController
 import com.example.data.player.WebVideoState
 import com.example.ui.theme.AmberPrimary

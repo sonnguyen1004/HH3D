@@ -78,7 +78,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.credentials.CredentialManager
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -88,7 +87,6 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.data.Hh3dHybridUserDataSource
 import com.example.data.alerts.NewEpisodeAlerts
 import com.example.data.alerts.NewEpisodeNotifier
-import com.example.data.firebase.signOutUser
 import com.example.data.local.LocalBackupManager
 import com.example.data.local.LocalRoomDataSource
 import com.example.data.model.EpisodeItem
@@ -186,7 +184,6 @@ private fun openNotificationSettings(context: Context) {
 private fun Hh3dMainApp(requestedMovie: MutableStateFlow<String?>) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
 
     val prefsStore = remember(context) { LocalPrefsStore(context) }
     val webSessionStore = remember(context) { Hh3dWebSessionStore(context) }
@@ -329,11 +326,6 @@ private fun Hh3dMainApp(requestedMovie: MutableStateFlow<String?>) {
         }
     }
     val alertsEnabled by mainVm.newEpisodeAlertsEnabled.collectAsStateWithLifecycle()
-
-    val logoutUnifiedAccount: () -> Unit = {
-        mainVm.logoutWebAccount()
-        signOutUser(credentialManager, scope)
-    }
 
     val bookmarksState by mainVm.bookmarksState.collectAsStateWithLifecycle()
     val historyState by mainVm.historyState.collectAsStateWithLifecycle()
@@ -679,7 +671,7 @@ private fun Hh3dMainApp(requestedMovie: MutableStateFlow<String?>) {
                                 mainVm.clearWebAuthError()
                                 showWebAuthSheet = true
                             },
-                            onLogoutAccount = logoutUnifiedAccount,
+                            onLogoutAccount = { mainVm.logoutWebAccount() },
                             playUpdateState = playUpdateState,
                             onCheckPlayUpdate = { playUpdateHelper.checkForUpdates(silent = false) },
                             onStartPlayUpdate = {
@@ -809,7 +801,7 @@ private fun Hh3dMainApp(requestedMovie: MutableStateFlow<String?>) {
                 mainVm.clearWebAuthError()
                 showWebAuthSheet = true
             },
-            onLogoutAccount = logoutUnifiedAccount,
+            onLogoutAccount = { mainVm.logoutWebAccount() },
             onRetrySync = { mainVm.retryCloudSync() },
             onExportBackup = triggerExportBackup,
             onImportBackup = triggerImportBackup,

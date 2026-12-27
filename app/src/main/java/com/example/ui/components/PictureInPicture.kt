@@ -17,7 +17,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.app.PictureInPictureModeChangedInfo
 import androidx.core.util.Consumer
-import com.example.data.firebase.findActivity
+import com.example.ui.findActivity
 
 /** Keeps the video in a small window when the user leaves the app while [active]. Returns true inside it. */
 @Composable

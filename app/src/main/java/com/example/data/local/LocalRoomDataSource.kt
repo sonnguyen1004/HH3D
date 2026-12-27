@@ -9,12 +9,10 @@ import com.example.data.model.MovieCard
 import com.example.data.model.UserPreferencesEntity
 import com.example.data.model.WatchHistoryEntity
 import com.example.data.preferences.LocalPrefsStore
-import com.google.firebase.Timestamp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
-import java.util.Date
 
 class LocalRoomDataSource(
     private val db: Hh3dLocalDatabase,
@@ -277,8 +275,8 @@ class LocalRoomDataSource(
             val slug = Hh3dCatalogDefaults.sanitizeId(item.slug)
             if (slug.isNotBlank()) {
                 val existing = historyDao.getBySlug(slug)
-                val incomingUpdatedMs = item.updatedAt?.toDate()?.time ?: System.currentTimeMillis()
-                val incomingCreatedMs = item.createdAt?.toDate()?.time ?: incomingUpdatedMs
+                val incomingUpdatedMs = item.updatedAtMs ?: System.currentTimeMillis()
+                val incomingCreatedMs = item.createdAtMs ?: incomingUpdatedMs
                 val shouldWrite = existing == null ||
                     incomingUpdatedMs > existing.updatedAtMs ||
                     (item.episodeSlug == existing.episodeSlug && item.positionMs > existing.positionMs)
@@ -311,8 +309,8 @@ class LocalRoomDataSource(
             val slug = Hh3dCatalogDefaults.sanitizeId(bm.slug)
             if (slug.isNotBlank()) {
                 val existing = bookmarkDao.getBySlug(slug)
-                val incomingUpdatedMs = bm.updatedAt?.toDate()?.time ?: System.currentTimeMillis()
-                val incomingCreatedMs = bm.createdAt?.toDate()?.time ?: incomingUpdatedMs
+                val incomingUpdatedMs = bm.updatedAtMs ?: System.currentTimeMillis()
+                val incomingCreatedMs = bm.createdAtMs ?: incomingUpdatedMs
                 if (existing == null || incomingUpdatedMs >= existing.updatedAtMs) {
                     bookmarkDao.upsert(
                         LocalBookmarkRow(
@@ -348,8 +346,8 @@ class LocalRoomDataSource(
         latestEpisode = latestEpisode,
         audioType = audioType,
         sourceDomain = sourceDomain,
-        createdAt = Timestamp(Date(createdAtMs)),
-        updatedAt = Timestamp(Date(updatedAtMs))
+        createdAtMs = createdAtMs,
+        updatedAtMs = updatedAtMs
     )
 
     private fun LocalHistoryRow.toEntity(): WatchHistoryEntity = WatchHistoryEntity(
@@ -366,8 +364,8 @@ class LocalRoomDataSource(
         durationMs = durationMs,
         serverName = serverName,
         completed = completed,
-        createdAt = Timestamp(Date(createdAtMs)),
-        updatedAt = Timestamp(Date(updatedAtMs))
+        createdAtMs = createdAtMs,
+        updatedAtMs = updatedAtMs
     )
 
     private fun LocalDomainRow.toEntity(): DomainMirrorEntity = DomainMirrorEntity(
@@ -375,8 +373,8 @@ class LocalRoomDataSource(
         name = name,
         baseUrl = baseUrl,
         enabled = enabled,
-        createdAt = Timestamp(Date(createdAtMs)),
-        updatedAt = Timestamp(Date(updatedAtMs))
+        createdAtMs = createdAtMs,
+        updatedAtMs = updatedAtMs
     )
 
     private fun safeUrl(url: String, maxLen: Int): String {
