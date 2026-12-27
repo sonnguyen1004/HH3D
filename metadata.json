@@ -1,0 +1,6 @@
+{
+  "name": "HH3D",
+  "description": "Ứng dụng xem phim Hoạt Hình 3D Trung Quốc từ nguồn hoathinh3d.si với lịch chiếu 7 ngày, trình phát đa server chặn quảng cáo và đồng bộ đám mây Google.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

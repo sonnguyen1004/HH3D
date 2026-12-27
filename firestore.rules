@@ -1,0 +1,161 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidUrl(val, maxLen) {
+      return val is string && val.size() <= maxLen && (val == '' || val.matches('^https?://.*'));
+    }
+
+    function isValidTimestamp(val) {
+      return val is timestamp && val <= request.time;
+    }
+
+    // --- Validation Blueprints ---
+    function isValidBookmark(data, slugId) {
+      return data.slug is string && data.slug.size() >= 1 && data.slug.size() <= 128 && data.slug == slugId &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+             isValidUrl(data.posterUrl, 1000) &&
+             isValidUrl(data.detailUrl, 1000) &&
+             data.latestEpisode is string && data.latestEpisode.size() <= 80 &&
+             data.audioType is string && data.audioType.size() <= 40 &&
+             data.sourceDomain is string && data.sourceDomain.size() <= 200 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidWatchHistory(data, slugId) {
+      return data.slug is string && data.slug.size() >= 1 && data.slug.size() <= 128 && data.slug == slugId &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+             isValidUrl(data.posterUrl, 1000) &&
+             isValidUrl(data.detailUrl, 1000) &&
+             data.episodeSlug is string && data.episodeSlug.size() >= 1 && data.episodeSlug.size() <= 160 &&
+             data.episodeLabel is string && data.episodeLabel.size() >= 1 && data.episodeLabel.size() <= 80 &&
+             isValidUrl(data.episodeUrl, 1000) &&
+             data.episodeIndex is int && data.episodeIndex >= 0 && data.episodeIndex <= 10000 &&
+             data.positionMs is int && data.positionMs >= 0 && data.positionMs <= 86400000 &&
+             data.durationMs is int && data.durationMs >= 0 && data.durationMs <= 86400000 &&
+             data.serverName is string && data.serverName.size() <= 80 &&
+             data.completed is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidDomainMirror(data) {
+      return data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             data.baseUrl is string && data.baseUrl.size() >= 8 && data.baseUrl.size() <= 250 &&
+             data.baseUrl.matches('^https?://.*') &&
+             data.resolverLink is bool &&
+             data.enabled is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidUserPreferences(data) {
+      return data.activeDomainUrl is string && data.activeDomainUrl.size() >= 8 && data.activeDomainUrl.size() <= 250 &&
+             data.activeDomainUrl.matches('^https?://.*') &&
+             data.resolverUrl is string && data.resolverUrl.size() >= 8 && data.resolverUrl.size() <= 250 &&
+             data.resolverUrl.matches('^https?://.*') &&
+             data.autoResolveDomain is bool &&
+             data.adBlockEnabled is bool &&
+             data.autoNextEpisode is bool &&
+             data.preferDubbed is bool &&
+             data.playerMode in ['AUTO', 'EXOPLAYER', 'WEBVIEW'] &&
+             data.recentSearches is list && data.recentSearches.size() <= 15 &&
+             (data.recentSearches.size() == 0 || data.recentSearches[0] is string) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // --- User-Scoped Subcollections ---
+    match /users/{userId} {
+
+      // Bookmarks
+      match /bookmarks/{slug} {
+        allow get: if isOwner(userId) && isValidId(slug);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(slug) &&
+                         incoming().keys().hasAll(['slug', 'title', 'posterUrl', 'detailUrl', 'latestEpisode', 'audioType', 'sourceDomain', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['slug', 'title', 'posterUrl', 'detailUrl', 'latestEpisode', 'audioType', 'sourceDomain', 'createdAt', 'updatedAt']) &&
+                         isValidBookmark(incoming(), slug);
+        allow update: if isOwner(userId) && isValidId(slug) &&
+                         isValidBookmark(incoming(), slug) &&
+                         incoming().slug == existing().slug &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'posterUrl', 'detailUrl', 'latestEpisode', 'audioType', 'sourceDomain', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(slug);
+      }
+
+      // Watch History & Progress
+      match /history/{slug} {
+        allow get: if isOwner(userId) && isValidId(slug);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(slug) &&
+                         incoming().keys().hasAll(['slug', 'title', 'posterUrl', 'detailUrl', 'episodeSlug', 'episodeLabel', 'episodeUrl', 'episodeIndex', 'positionMs', 'durationMs', 'serverName', 'completed', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['slug', 'title', 'posterUrl', 'detailUrl', 'episodeSlug', 'episodeLabel', 'episodeUrl', 'episodeIndex', 'positionMs', 'durationMs', 'serverName', 'completed', 'createdAt', 'updatedAt']) &&
+                         isValidWatchHistory(incoming(), slug);
+        allow update: if isOwner(userId) && isValidId(slug) &&
+                         isValidWatchHistory(incoming(), slug) &&
+                         incoming().slug == existing().slug &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'posterUrl', 'detailUrl', 'episodeSlug', 'episodeLabel', 'episodeUrl', 'episodeIndex', 'positionMs', 'durationMs', 'serverName', 'completed', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(slug);
+      }
+
+      // Domain Mirrors & Shortlink Resolvers
+      match /domains/{domainId} {
+        allow get: if isOwner(userId) && isValidId(domainId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(domainId) &&
+                         incoming().keys().hasAll(['name', 'baseUrl', 'resolverLink', 'enabled', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['name', 'baseUrl', 'resolverLink', 'enabled', 'createdAt', 'updatedAt']) &&
+                         isValidDomainMirror(incoming());
+        allow update: if isOwner(userId) && isValidId(domainId) &&
+                         isValidDomainMirror(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'baseUrl', 'resolverLink', 'enabled', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(domainId);
+      }
+
+      // User Settings & Preferences
+      match /settings/{prefId} {
+        allow get: if isOwner(userId) && isValidId(prefId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(prefId) &&
+                         incoming().keys().hasAll(['activeDomainUrl', 'resolverUrl', 'autoResolveDomain', 'adBlockEnabled', 'autoNextEpisode', 'preferDubbed', 'playerMode', 'recentSearches', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['activeDomainUrl', 'resolverUrl', 'autoResolveDomain', 'adBlockEnabled', 'autoNextEpisode', 'preferDubbed', 'playerMode', 'recentSearches', 'createdAt', 'updatedAt']) &&
+                         isValidUserPreferences(incoming());
+        allow update: if isOwner(userId) && isValidId(prefId) &&
+                         isValidUserPreferences(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['activeDomainUrl', 'resolverUrl', 'autoResolveDomain', 'adBlockEnabled', 'autoNextEpisode', 'preferDubbed', 'playerMode', 'recentSearches', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(prefId);
+      }
+    }
+  }
+}
