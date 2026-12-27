@@ -1,7 +1,15 @@
 package com.example.data.model
 
+import androidx.annotation.Keep
+import com.google.firebase.Timestamp
+import com.google.firebase.firestore.DocumentId
+import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.ServerTimestamp
+
+@Keep
+@IgnoreExtraProperties
 data class BookmarkEntity(
-    val id: String = "",
+    @DocumentId val id: String = "",
     val slug: String = "",
     val title: String = "",
     val posterUrl: String = "",
@@ -10,12 +18,14 @@ data class BookmarkEntity(
     val audioType: String = "Vietsub",
     val sourceDomain: String = "",
     val postId: Int = 0,
-    val createdAtMs: Long? = null,
-    val updatedAtMs: Long? = null
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
+@Keep
+@IgnoreExtraProperties
 data class WatchHistoryEntity(
-    val id: String = "",
+    @DocumentId val id: String = "",
     val slug: String = "",
     val title: String = "",
     val posterUrl: String = "",
@@ -30,29 +40,38 @@ data class WatchHistoryEntity(
     val completed: Boolean = false,
     val postId: Int = 0,
     val webHistoryId: String = "",
-    val createdAtMs: Long? = null,
-    val updatedAtMs: Long? = null
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     val progressFraction: Float
         get() = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
 }
 
+@Keep
+@IgnoreExtraProperties
 data class DomainMirrorEntity(
-    val id: String = "",
+    @DocumentId val id: String = "",
     val name: String = "",
     val baseUrl: String = "",
+    val resolverLink: Boolean = false,
     val enabled: Boolean = true,
-    val createdAtMs: Long? = null,
-    val updatedAtMs: Long? = null
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
+@Keep
+@IgnoreExtraProperties
 data class UserPreferencesEntity(
-    val id: String = "",
+    @DocumentId val id: String = "",
     val activeDomainUrl: String = Hh3dCatalogDefaults.DEFAULT_DOMAIN,
+    val resolverUrl: String = Hh3dCatalogDefaults.AUTO_RESOLVER_SHORTLINK,
+    val autoResolveDomain: Boolean = true,
     val adBlockEnabled: Boolean = true,
     val autoNextEpisode: Boolean = true,
     val preferDubbed: Boolean = false,
     val playerMode: String = PlayerMode.AUTO.name,
     val incognitoMode: Boolean = false,
-    val recentSearches: List<String> = emptyList()
+    val recentSearches: List<String> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
 )

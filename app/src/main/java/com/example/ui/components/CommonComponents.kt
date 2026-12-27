@@ -324,7 +324,7 @@ fun ErrorStateCard(
     message: String,
     hint: String,
     onRetry: () -> Unit,
-    onChangeSource: () -> Unit,
+    onAutoResolveDomain: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -391,14 +391,14 @@ fun ErrorStateCard(
                     Text("Thử lại", maxLines = 1)
                 }
                 Button(
-                    onClick = onChangeSource,
+                    onClick = onAutoResolveDomain,
                     modifier = Modifier
                         .weight(1f)
-                        .testTag("error_change_source_button")
+                        .testTag("error_autoresolve_button")
                 ) {
                     Icon(Icons.Rounded.SwapHoriz, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Đổi nguồn", maxLines = 1)
+                    Text("Dò tên miền", maxLines = 1)
                 }
             }
         }

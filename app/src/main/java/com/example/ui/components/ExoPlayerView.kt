@@ -55,7 +55,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
-import com.example.ui.findActivity
+import com.example.data.firebase.findActivity
 import com.example.data.scraper.Hh3dNetworkClient
 import com.example.ui.theme.AmberPrimary
 import com.example.ui.theme.MonoMetricStyle

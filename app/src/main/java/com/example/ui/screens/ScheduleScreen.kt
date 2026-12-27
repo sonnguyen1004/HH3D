@@ -17,17 +17,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -35,10 +31,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -58,13 +50,6 @@ import com.example.ui.theme.AmberPrimary
 import com.example.ui.theme.GlassBorder
 import com.example.ui.theme.GlassSurface
 
-private data class ScheduleContent(
-    val day: ScheduleDay,
-    val state: UiState<Map<ScheduleDay, List<MovieCard>>>,
-    val savedSlugs: Set<String>,
-    val followedOnly: Boolean
-)
-
 @Composable
 fun ScheduleScreen(
     selectedDay: ScheduleDay,
@@ -72,14 +57,13 @@ fun ScheduleScreen(
     bookmarks: List<BookmarkEntity>,
     onSelectDay: (ScheduleDay) -> Unit,
     onRefresh: () -> Unit,
-    onChangeSource: () -> Unit,
+    onAutoResolveDomain: () -> Unit,
     onOpenMovie: (MovieCard) -> Unit,
     onToggleBookmark: (MovieCard) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val today = ScheduleDay.today()
     val bookmarkedSlugs = bookmarks.map { it.slug }.toSet()
-    var followedOnly by rememberSaveable { mutableStateOf(false) }
 
     Column(modifier = modifier.fillMaxSize()) {
         // Header + 7-day tabs
@@ -119,23 +103,6 @@ fun ScheduleScreen(
                         )
                     }
                 }
-
-                FilterChip(
-                    selected = followedOnly,
-                    onClick = { followedOnly = !followedOnly },
-                    label = { Text("Chỉ phim đang theo dõi") },
-                    leadingIcon = {
-                        Icon(Icons.Rounded.Bookmark, contentDescription = null, modifier = Modifier.size(16.dp))
-                    },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = AmberPrimary,
-                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                        selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary
-                    ),
-                    modifier = Modifier
-                        .padding(horizontal = 16.dp)
-                        .testTag("schedule_followed_filter")
-                )
 
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
@@ -186,10 +153,10 @@ fun ScheduleScreen(
         }
 
         AnimatedContent(
-            targetState = ScheduleContent(selectedDay, scheduleState, bookmarkedSlugs, followedOnly),
+            targetState = Triple(selectedDay, scheduleState, bookmarkedSlugs),
             transitionSpec = { fadeIn() togetherWith fadeOut() },
             label = "scheduleDayContent"
-        ) { (day, state, savedSlugs, onlySaved) ->
+        ) { (day, state, savedSlugs) ->
             when (state) {
                 is UiState.Loading -> {
                     Box(modifier = Modifier.padding(top = 16.dp)) {
@@ -204,31 +171,15 @@ fun ScheduleScreen(
                                 message = state.message,
                                 hint = state.causeHint,
                                 onRetry = onRefresh,
-                                onChangeSource = onChangeSource
+                                onAutoResolveDomain = onAutoResolveDomain
                             )
                         }
                     }
                 }
 
                 is UiState.Success -> {
-                    val dayMovies = state.data[day].orEmpty().filter {
-                        !onlySaved || Hh3dCatalogDefaults.sanitizeId(it.slug) in savedSlugs
-                    }
-                    if (day !in state.data) {
-                        EmptyStateView(
-                            title = "Chưa tải được lịch ${day.label}",
-                            subtitle = "Trang nguồn không trả lời cho ngày này. Hãy thử tải lại.",
-                            actionLabel = "Tải lại lịch chiếu",
-                            onActionClick = onRefresh
-                        )
-                    } else if (dayMovies.isEmpty() && onlySaved) {
-                        EmptyStateView(
-                            title = "${day.label} không có phim bạn theo dõi",
-                            subtitle = "Chọn ngày khác hoặc xem toàn bộ lịch chiếu.",
-                            actionLabel = "Hiện tất cả phim",
-                            onActionClick = { followedOnly = false }
-                        )
-                    } else if (dayMovies.isEmpty()) {
+                    val dayMovies = state.data[day].orEmpty()
+                    if (dayMovies.isEmpty()) {
                         EmptyStateView(
                             title = "Chưa có lịch chiếu ${day.label}",
                             subtitle = "Trang nguồn chưa đăng lịch cho ngày này hoặc bạn có thể làm mới lại.",

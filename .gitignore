@@ -19,8 +19,3 @@ debug.keystore
 .android-preview/
 *-debug.log
 
-
-# Local tooling output and signing keys
-graphify-out/
-*.jks
-*.keystore

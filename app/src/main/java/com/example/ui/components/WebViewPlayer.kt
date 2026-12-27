@@ -36,11 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.webkit.WebViewCompat
-import androidx.webkit.WebViewFeature
 import com.example.data.player.AdBlockFilter
-import com.example.data.player.WebPlayerController
-import com.example.data.player.WebPlayerScript
 import com.example.ui.theme.AmberPrimary
 import kotlinx.coroutines.delay
 import java.io.ByteArrayInputStream
@@ -53,13 +49,14 @@ fun AdBlockingWebViewPlayer(
     referer: String,
     allowedHosts: Set<String>,
     adBlockEnabled: Boolean,
-    controller: WebPlayerController,
+    playbackSpeed: Float = 1f,
     reloadTrigger: Int = 0,
     onFullscreenChanged: (Boolean) -> Unit = {},
+    onProgressTick: (positionMs: Long, durationMs: Long) -> Unit = { _, _ -> },
     onAdBlocked: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val isFullSitePage = remember(url) { AdBlockFilter.isWatchPageUrl(url, referer) }
+    val isFullSitePage = remember(url) { AdBlockFilter.isHh3dWatchPageUrl(url) }
     var isLoading by remember(url) { mutableStateOf(true) }
     var isFrameIsolated by remember(url) { mutableStateOf(!isFullSitePage) }
     val sourceHost = remember(url) { runCatching { URI(url).host?.lowercase().orEmpty() }.getOrDefault("") }
@@ -67,9 +64,22 @@ fun AdBlockingWebViewPlayer(
     var customView by remember { mutableStateOf<View?>(null) }
     var customViewCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
 
+    fun injectSpeed(view: WebView?, speed: Float) {
+        val safeSpeed = speed.coerceIn(0.5f, 2.5f)
+        val js = """
+            (function(){
+              var vids = document.querySelectorAll('video');
+              for (var i = 0; i < vids.length; i++) {
+                vids[i].playbackRate = $safeSpeed;
+              }
+            })();
+        """.trimIndent()
+        view?.evaluateJavascript(js, null)
+    }
+
     fun injectIsolation(view: WebView?, currentUrl: String?, runFullPin: Boolean) {
         val checkUrl = currentUrl ?: url
-        if (AdBlockFilter.isWatchPageUrl(checkUrl, referer)) {
+        if (AdBlockFilter.isHh3dWatchPageUrl(checkUrl)) {
             view?.evaluateJavascript(AdBlockFilter.PLAYER_ISOLATION_PREHIDE_JS, null)
             if (runFullPin) {
                 view?.evaluateJavascript(AdBlockFilter.PLAYER_ISOLATION_JS) { result ->
@@ -82,6 +92,10 @@ fun AdBlockingWebViewPlayer(
             view?.evaluateJavascript(AdBlockFilter.EMBED_FULLBLEED_CSS_JS, null)
             isFrameIsolated = true
         }
+    }
+
+    LaunchedEffect(playbackSpeed, webViewRef) {
+        injectSpeed(webViewRef, playbackSpeed)
     }
 
     // Poll until dynamic Halim player container mounts and is isolated cleanly
@@ -103,11 +117,35 @@ fun AdBlockingWebViewPlayer(
         }
     }
 
+    LaunchedEffect(url, webViewRef) {
+        while (true) {
+            delay(15_000L)
+            val view = webViewRef ?: continue
+            val js = """
+                (function(){
+                  var v = document.querySelector('video');
+                  if (!v || !isFinite(v.duration) || v.duration <= 0) return '';
+                  return Math.floor(v.currentTime * 1000) + '|' + Math.floor(v.duration * 1000);
+                })();
+            """.trimIndent()
+            view.evaluateJavascript(js) { raw ->
+                val cleaned = raw?.trim('"', ' ') ?: ""
+                val parts = cleaned.split('|')
+                if (parts.size == 2) {
+                    val pos = parts[0].toLongOrNull() ?: 0L
+                    val dur = parts[1].toLongOrNull() ?: 0L
+                    if (dur > 0L && pos >= 0L) {
+                        onProgressTick(pos, dur)
+                    }
+                }
+            }
+        }
+    }
+
     LaunchedEffect(reloadTrigger) {
         if (reloadTrigger > 0) {
             isLoading = true
-            isFrameIsolated = !AdBlockFilter.isWatchPageUrl(url, referer)
-            controller.onReload()
+            isFrameIsolated = !AdBlockFilter.isHh3dWatchPageUrl(url)
             webViewRef?.reload()
         }
     }
@@ -154,10 +192,6 @@ fun AdBlockingWebViewPlayer(
                         // Keep WebView's native Chromium User-Agent so Cloudflare accepts Client Hints
                     }
                     webChromeClient = object : WebChromeClient() {
-                        // Replaces the large grey play icon WebView draws before the first frame.
-                        override fun getDefaultVideoPoster(): Bitmap =
-                            Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
-
                         override fun onCreateWindow(
                             view: WebView?,
                             isDialog: Boolean,
@@ -221,7 +255,7 @@ fun AdBlockingWebViewPlayer(
 
                         override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                             isLoading = true
-                            val pageIsWatchSite = AdBlockFilter.isWatchPageUrl(url.orEmpty(), referer)
+                            val pageIsWatchSite = AdBlockFilter.isHh3dWatchPageUrl(url.orEmpty())
                             if (pageIsWatchSite) {
                                 isFrameIsolated = false
                             }
@@ -244,6 +278,7 @@ fun AdBlockingWebViewPlayer(
                             if (adBlockEnabled) {
                                 view?.evaluateJavascript(AdBlockFilter.COSMETIC_AD_BLOCK_JS, null)
                             }
+                            injectSpeed(view, playbackSpeed)
                         }
 
                         override fun onRenderProcessGone(
@@ -258,16 +293,6 @@ fun AdBlockingWebViewPlayer(
                             }
                             return super.onRenderProcessGone(view, detail)
                         }
-                    }
-                    // Must be in place before the page loads. Older WebViews keep the page's own controls.
-                    if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) &&
-                        WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
-                    ) {
-                        val everyFrame = setOf("*")
-                        WebViewCompat.addWebMessageListener(this, WebPlayerScript.CHANNEL, everyFrame) { _, message, _, _, reply ->
-                            message.data?.let { data -> controller.onMessage(data) { reply.postMessage(it) } }
-                        }
-                        WebViewCompat.addDocumentStartJavaScript(this, WebPlayerScript.SOURCE, everyFrame)
                     }
                     val headers = if (referer.isNotBlank()) mapOf("Referer" to referer) else emptyMap()
                     loadUrl(url, headers)

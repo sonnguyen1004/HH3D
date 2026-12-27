@@ -49,7 +49,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
-import com.example.data.model.EpisodeLabels
 import com.example.data.model.MovieCard
 import com.example.data.model.WatchHistoryEntity
 import com.example.ui.theme.AmberPrimary
@@ -243,7 +242,7 @@ fun ContinueWatchingCard(
                     )
                 }
                 StatusBadge(
-                    text = EpisodeLabels.display(item.episodeLabel),
+                    text = item.episodeLabel,
                     containerColor = AmberPrimary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
                     modifier = Modifier

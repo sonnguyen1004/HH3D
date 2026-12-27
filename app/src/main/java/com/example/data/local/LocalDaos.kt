@@ -41,7 +41,7 @@ interface LocalHistoryDao {
 
 @Dao
 interface LocalDomainDao {
-    @Query("SELECT * FROM local_domains ORDER BY name ASC")
+    @Query("SELECT * FROM local_domains ORDER BY resolverLink DESC, name ASC")
     fun observeAll(): Flow<List<LocalDomainRow>>
 
     @Query("SELECT * FROM local_domains WHERE id = :id LIMIT 1")
@@ -49,9 +49,6 @@ interface LocalDomainDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(row: LocalDomainRow)
-
-    @Query("DELETE FROM local_domains WHERE resolverLink = 1 OR id = 'hh3d_ee' OR name LIKE 'Tự dò%'")
-    suspend fun deleteAutoDetected()
 
     @Query("DELETE FROM local_domains WHERE id = :id")
     suspend fun deleteById(id: String)

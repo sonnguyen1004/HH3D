@@ -2,7 +2,6 @@ package com.example.data.web
 
 import com.example.data.model.BookmarkEntity
 import com.example.data.model.Hh3dCatalogDefaults
-import com.example.data.model.SourceAddress
 import com.example.data.model.WatchHistoryEntity
 import com.example.data.preferences.LocalPrefsStore
 import com.example.data.scraper.Hh3dNetworkClient
@@ -29,17 +28,15 @@ class Hh3dWebSyncClient(
     suspend fun restoreSavedCookiesIfPresent() {
         val saved = sessionStore.getSession()
         if (saved.isConnected && saved.cookieHeader.isNotBlank()) {
-            network.setSessionCookies(saved.cookieOrigin, saved.cookieHeader)
+            val origin = prefsStore.getActiveDomain().ifBlank { saved.cookieOrigin }
+            network.setSessionCookies(origin, saved.cookieHeader)
         }
     }
 
-    /** [origin] is the address the user saw when they agreed to sign in; nothing is sent if it changed since. */
-    suspend fun loginWithPassword(origin: String, username: String, password: String): Result<WebAccountSession> =
+    suspend fun loginWithPassword(username: String, password: String): Result<WebAccountSession> =
         withContext(Dispatchers.IO) {
             try {
-                check(origin == Hh3dCatalogDefaults.normalizeOrigin(prefsStore.getActiveDomain())) {
-                    "Nguồn vừa thay đổi. Hãy đăng nhập lại."
-                }
+                val origin = Hh3dCatalogDefaults.normalizeOrigin(prefsStore.getActiveDomain())
                 val cleanUser = username.trim()
                 val cleanPass = password
                 require(cleanUser.isNotBlank() && cleanPass.isNotBlank()) {
@@ -137,7 +134,7 @@ class Hh3dWebSyncClient(
         fallbackUsername: String = ""
     ): WebAccountSession {
         val activeOrigin = Hh3dCatalogDefaults.normalizeOrigin(origin ?: prefsStore.getActiveDomain())
-        val existing = sessionStore.getSession().takeIf { it.cookieOrigin == activeOrigin } ?: WebAccountSession()
+        val existing = sessionStore.getSession()
         val effectiveCookies = cookieHeader?.takeIf { it.isNotBlank() } ?: existing.cookieHeader
         if (effectiveCookies.isNotBlank()) {
             network.setSessionCookies(activeOrigin, effectiveCookies)
@@ -436,7 +433,7 @@ class Hh3dWebSyncClient(
         if (detailUrl.isBlank()) return 0
         return runCatching {
             val origin = Hh3dCatalogDefaults.normalizeOrigin(prefsStore.getActiveDomain())
-            val res = network.fetchHtml(SourceAddress.rebase(detailUrl, origin), referer = "$origin/")
+            val res = network.fetchHtml(detailUrl, referer = "$origin/")
             val extracted = Hh3dParser.extractPostId(Jsoup.parse(res.html, res.finalUrl), res.html)
             if (extracted > 0) postIdCache[slug] = extracted
             extracted
@@ -451,9 +448,6 @@ class Hh3dWebSyncClient(
             throw IllegalStateException("Chưa đăng nhập tài khoản hoathinh3d.si.")
         }
         val origin = Hh3dCatalogDefaults.normalizeOrigin(prefsStore.getActiveDomain())
-        if (session.cookieOrigin != origin) {
-            throw IllegalStateException("Hãy đăng nhập lại trên nguồn mới.")
-        }
         network.setSessionCookies(origin, session.cookieHeader)
 
         var nonce = session.restNonce

@@ -1,7 +1,6 @@
 package com.example.data.player
 
 import android.net.Uri
-import com.example.data.model.SourceAddress
 
 object AdBlockFilter {
 
@@ -167,15 +166,11 @@ object AdBlockFilter {
         if (blockedSchemes.any { lower.startsWith(it) }) {
             return true
         }
-        // Match only the part of the address a name belongs to. Video links carry random ids, and short
-        // names like "b52" or "m88" turn up inside them by chance.
-        val uri = runCatching { Uri.parse(lower) }.getOrNull() ?: return false
-        val host = uri.host.orEmpty()
-        val path = uri.path.orEmpty()
-        if (blockedHostFragments.any { if (it.contains('/')) (host + path).contains(it) else host.contains(it) }) {
+        val host = runCatching { Uri.parse(url).host?.lowercase().orEmpty() }.getOrDefault("")
+        if (blockedHostFragments.any { host.contains(it) || lower.contains(it) }) {
             return true
         }
-        if (blockedPathKeywords.any { path.contains(it) }) {
+        if (blockedPathKeywords.any { lower.contains(it) }) {
             return true
         }
         return false
@@ -193,9 +188,10 @@ object AdBlockFilter {
         if (targetHost.isBlank()) return true
 
         val activeHost = runCatching { Uri.parse(activeOrigin).host?.lowercase().orEmpty() }.getOrDefault("")
-        val isSource = activeHost.isNotBlank() &&
-            (targetHost.endsWith(".$activeHost") || SourceAddress.isSameSite(targetUrl, activeOrigin))
-        if (isSource) {
+        val isSameOriginOrHh3d = (activeHost.isNotBlank() && (targetHost == activeHost || targetHost.endsWith(".$activeHost"))) ||
+            targetHost.contains("hoathinh3d") ||
+            targetHost.contains("hh3d")
+        if (isSameOriginOrHh3d) {
             return false
         }
         val isGoogleAuthHost = allowedAuthHosts.any { allowed ->
@@ -271,13 +267,10 @@ object AdBlockFilter {
                     'div[style*="z-index: 99999"]', 'div[style*="z-index:99999"]',
                     'div[style*="z-index: 2147483647"]', 'div[style*="z-index:2147483647"]'
                 ];
-                var player = '#halim-player-wrapper, #ajax-player-hh3d';
                 function hideAds() {
                     selectors.forEach(function(sel) {
                         document.querySelectorAll(sel).forEach(function(el) {
-                            // The page raises the player with the same z-index that overlays use.
-                            var isPlayer = el.matches(player) || el.querySelector(player);
-                            if (!isPlayer && !el.querySelector('video') && el.tagName.toLowerCase() !== 'video') {
+                            if (!el.querySelector('video') && el.tagName.toLowerCase() !== 'video') {
                                 el.style.setProperty('display', 'none', 'important');
                                 el.style.setProperty('visibility', 'hidden', 'important');
                                 el.style.setProperty('pointer-events', 'none', 'important');
@@ -293,13 +286,13 @@ object AdBlockFilter {
         })();
     """
 
-    fun isWatchPageUrl(url: String, sourceOrigin: String): Boolean {
+    fun isHh3dWatchPageUrl(url: String): Boolean {
         val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return false
         val host = uri.host?.lowercase().orEmpty()
         val path = uri.path?.lowercase().orEmpty()
-        val isSource = host.contains("hoathinh3d") || host.contains("hh3d") || SourceAddress.isSameSite(url, sourceOrigin)
+        val isHh3dDomain = host.contains("hoathinh3d") || host.contains("hh3d")
         val isDedicatedEmbed = path.contains("/embed/") || path.contains("/player/")
-        return isSource && !isDedicatedEmbed
+        return isHh3dDomain && !isDedicatedEmbed
     }
 
     const val EMBED_FULLBLEED_CSS_JS: String = """
@@ -334,8 +327,7 @@ object AdBlockFilter {
                     '.movie-info, .info-movie, .info-hero, .entry-content, .section-bar, ' +
                     '#halim-carousel-related, .related-movies, #comments, .comments-area, ' +
                     '.hh3d-floating-chat, .chat-widget, .halim-player-tools, .player-tools, ' +
-                    '.halim-player-controls, .halim-controls-more-sheet, ' +
-                    '.box-player-notice, .server-list, .halim-watch-info { ' +
+                    '.box-player-notice, .server-list, .halim-watch-info, a[href*="bit.ly/hh3d"] { ' +
                     '  display: none !important; visibility: hidden !important; height: 0 !important; max-height: 0 !important; opacity: 0 !important; pointer-events: none !important; ' +
                     '}' +
                     '#halim-player-wrapper, .halim-player-wrapper, .halim-player-box, #player-wrapper, #halim-player, .player-wrapper, .video-player { ' +
@@ -357,8 +349,7 @@ object AdBlockFilter {
             try {
                 function isBlockedMediaSrc(src) {
                     if (!src) return false;
-                    // Without the query: embed links carry random tokens that can contain "ads".
-                    var s = ('' + src).toLowerCase().split('?')[0];
+                    var s = ('' + src).toLowerCase();
                     var bad = ['doubleclick', 'googlesyndication', 'facebook', 'google.com/recaptcha', 'recaptcha', 'shopee', 'shope.ee', 'tiktok', 'lazada', 'histats', 'ads', 'adservice'];
                     for (var i = 0; i < bad.length; i++) {
                         if (s.indexOf(bad[i]) !== -1) return true;
@@ -379,9 +370,6 @@ object AdBlockFilter {
                 }
 
                 function findPlayerContainer() {
-                    // The page empties this box while it changes server, so it stays the target even then.
-                    var host = document.querySelector('#ajax-player-hh3d');
-                    if (host) return host;
                     var selectors = [
                         '#halim-player-wrapper',
                         '.halim-player-wrapper',
@@ -456,7 +444,9 @@ object AdBlockFilter {
                     }
 
                     var ts = target.style;
-                    ts.setProperty('display', 'block', 'important');
+                    ts.setProperty('display', 'flex', 'important');
+                    ts.setProperty('align-items', 'center', 'important');
+                    ts.setProperty('justify-content', 'center', 'important');
                     ts.setProperty('visibility', 'visible', 'important');
                     ts.setProperty('opacity', '1', 'important');
                     ts.setProperty('position', 'fixed', 'important');
@@ -480,12 +470,10 @@ object AdBlockFilter {
                     var mediaNodes = target.querySelectorAll('iframe, video, .jwplayer, .artplayer-app, .plyr, .video-js, .embed-responsive-item');
                     for (var m = 0; m < mediaNodes.length; m++) {
                         var mn = mediaNodes[m];
-                        // Sized to the screen: the page's own box keeps 16:9 and would cut off the subtitles.
-                        mn.style.setProperty('position', 'fixed', 'important');
-                        mn.style.setProperty('width', '100vw', 'important');
-                        mn.style.setProperty('height', '100vh', 'important');
-                        mn.style.setProperty('max-width', '100vw', 'important');
-                        mn.style.setProperty('max-height', '100vh', 'important');
+                        mn.style.setProperty('width', '100%', 'important');
+                        mn.style.setProperty('height', '100%', 'important');
+                        mn.style.setProperty('max-width', '100%', 'important');
+                        mn.style.setProperty('max-height', '100%', 'important');
                         mn.style.setProperty('top', '0', 'important');
                         mn.style.setProperty('left', '0', 'important');
                         mn.style.setProperty('margin', '0', 'important');

@@ -9,10 +9,12 @@ import com.example.data.model.MovieCard
 import com.example.data.model.UserPreferencesEntity
 import com.example.data.model.WatchHistoryEntity
 import com.example.data.preferences.LocalPrefsStore
+import com.google.firebase.Timestamp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import java.util.Date
 
 class LocalRoomDataSource(
     private val db: Hh3dLocalDatabase,
@@ -165,18 +167,33 @@ class LocalRoomDataSource(
 
     override fun observeDomains(): Flow<List<DomainMirrorEntity>> =
         domainDao.observeAll().map { rows ->
-            rows.map { it.toEntity() }.sortedBy { it.name.lowercase() }
+            rows.map { it.toEntity() }.sortedWith(
+                compareByDescending<DomainMirrorEntity> { it.resolverLink }
+                    .thenBy { it.name.lowercase() }
+            )
         }
 
     override suspend fun ensureDefaultDomains(): Result<Unit> {
         return try {
-            // Sources that older versions added from a short link are not the user's choice.
-            domainDao.deleteAutoDetected()
-            val origin = Hh3dCatalogDefaults.DEFAULT_DOMAIN
-            val id = Hh3dCatalogDefaults.sanitizeId(origin.removePrefix("https://"))
-            if (domainDao.getById(id) == null) {
-                upsertDomainMirror("HoatHinh3D", origin).getOrThrow()
+            val now = System.currentTimeMillis()
+            val defaults = listOf(
+                LocalDomainRow(
+                    id = "bitly_hh3d",
+                    name = "Link tự động (bit.ly/hh3d)",
+                    baseUrl = Hh3dCatalogDefaults.AUTO_RESOLVER_SHORTLINK,
+                    resolverLink = true,
+                    enabled = true,
+                    createdAtMs = now,
+                    updatedAtMs = now
+                )
+            )
+            for (row in defaults) {
+                if (domainDao.getById(row.id) == null) {
+                    domainDao.upsert(row)
+                }
             }
+            // Remove deprecated hoathinh3d.ee mirror if it existed previously
+            domainDao.deleteById("hh3d_ee")
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -187,9 +204,15 @@ class LocalRoomDataSource(
 
     override suspend fun upsertDomainMirror(
         name: String,
-        rawUrl: String
+        rawUrl: String,
+        resolverLink: Boolean
     ): Result<Unit> {
-        val fullUrl = Hh3dCatalogDefaults.normalizeOrigin(rawUrl)
+        val normalized = Hh3dCatalogDefaults.normalizeOrigin(rawUrl)
+        val fullUrl = if (resolverLink) {
+            rawUrl.trim().ifBlank { Hh3dCatalogDefaults.AUTO_RESOLVER_SHORTLINK }
+        } else {
+            normalized
+        }
         val docId = Hh3dCatalogDefaults.sanitizeId(
             fullUrl.removePrefix("https://").removePrefix("http://")
         )
@@ -207,7 +230,7 @@ class LocalRoomDataSource(
                     id = docId,
                     name = safeName,
                     baseUrl = fullUrl.take(250),
-                    resolverLink = false,
+                    resolverLink = resolverLink,
                     enabled = true,
                     createdAtMs = existing?.createdAtMs ?: now,
                     updatedAtMs = now
@@ -275,8 +298,8 @@ class LocalRoomDataSource(
             val slug = Hh3dCatalogDefaults.sanitizeId(item.slug)
             if (slug.isNotBlank()) {
                 val existing = historyDao.getBySlug(slug)
-                val incomingUpdatedMs = item.updatedAtMs ?: System.currentTimeMillis()
-                val incomingCreatedMs = item.createdAtMs ?: incomingUpdatedMs
+                val incomingUpdatedMs = item.updatedAt?.toDate()?.time ?: System.currentTimeMillis()
+                val incomingCreatedMs = item.createdAt?.toDate()?.time ?: incomingUpdatedMs
                 val shouldWrite = existing == null ||
                     incomingUpdatedMs > existing.updatedAtMs ||
                     (item.episodeSlug == existing.episodeSlug && item.positionMs > existing.positionMs)
@@ -309,8 +332,8 @@ class LocalRoomDataSource(
             val slug = Hh3dCatalogDefaults.sanitizeId(bm.slug)
             if (slug.isNotBlank()) {
                 val existing = bookmarkDao.getBySlug(slug)
-                val incomingUpdatedMs = bm.updatedAtMs ?: System.currentTimeMillis()
-                val incomingCreatedMs = bm.createdAtMs ?: incomingUpdatedMs
+                val incomingUpdatedMs = bm.updatedAt?.toDate()?.time ?: System.currentTimeMillis()
+                val incomingCreatedMs = bm.createdAt?.toDate()?.time ?: incomingUpdatedMs
                 if (existing == null || incomingUpdatedMs >= existing.updatedAtMs) {
                     bookmarkDao.upsert(
                         LocalBookmarkRow(
@@ -346,8 +369,8 @@ class LocalRoomDataSource(
         latestEpisode = latestEpisode,
         audioType = audioType,
         sourceDomain = sourceDomain,
-        createdAtMs = createdAtMs,
-        updatedAtMs = updatedAtMs
+        createdAt = Timestamp(Date(createdAtMs)),
+        updatedAt = Timestamp(Date(updatedAtMs))
     )
 
     private fun LocalHistoryRow.toEntity(): WatchHistoryEntity = WatchHistoryEntity(
@@ -364,17 +387,18 @@ class LocalRoomDataSource(
         durationMs = durationMs,
         serverName = serverName,
         completed = completed,
-        createdAtMs = createdAtMs,
-        updatedAtMs = updatedAtMs
+        createdAt = Timestamp(Date(createdAtMs)),
+        updatedAt = Timestamp(Date(updatedAtMs))
     )
 
     private fun LocalDomainRow.toEntity(): DomainMirrorEntity = DomainMirrorEntity(
         id = id,
         name = name,
         baseUrl = baseUrl,
+        resolverLink = resolverLink,
         enabled = enabled,
-        createdAtMs = createdAtMs,
-        updatedAtMs = updatedAtMs
+        createdAt = Timestamp(Date(createdAtMs)),
+        updatedAt = Timestamp(Date(updatedAtMs))
     )
 
     private fun safeUrl(url: String, maxLen: Int): String {

@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -28,7 +27,6 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
@@ -38,7 +36,6 @@ import androidx.compose.material.icons.rounded.NetworkCheck
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Sync
@@ -68,7 +65,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -83,10 +79,7 @@ import com.example.BuildConfig
 import com.example.data.model.BookmarkEntity
 import com.example.data.model.DomainCheckResult
 import com.example.data.model.DomainMirrorEntity
-import com.example.data.model.EpisodeLabels
 import com.example.data.model.Hh3dCatalogDefaults
-import com.example.data.model.Library
-import com.example.data.model.LibrarySort
 import com.example.data.model.MovieCard
 import com.example.data.model.PlayerMode
 import com.example.data.model.UiState
@@ -107,15 +100,11 @@ import com.example.ui.theme.MonoMetricStyle
 fun LibraryScreen(
     bookmarksState: UiState<List<BookmarkEntity>>,
     historyState: UiState<List<WatchHistoryEntity>>,
-    latestEpisodes: Map<String, String>,
-    alertsEnabled: Boolean,
-    alertsAllowed: Boolean,
-    onSwitchAlerts: (Boolean) -> Unit,
-    onOpenAlertSettings: () -> Unit,
     domainsState: UiState<List<DomainMirrorEntity>>,
     preferences: UserPreferencesEntity,
     activeDomain: String,
     domainHealthMap: Map<String, DomainCheckResult>,
+    isResolvingDomain: Boolean,
     incognitoMode: Boolean,
     localHistoryCount: Int,
     onOpenMovie: (MovieCard) -> Unit,
@@ -123,9 +112,10 @@ fun LibraryScreen(
     onRemoveBookmark: (String) -> Unit,
     onRemoveHistory: (String) -> Unit,
     onClearAllHistory: () -> Unit,
-    onChangeSource: () -> Unit,
+    onResolveViaShortlink: () -> Unit,
     onCheckDomain: (String) -> Unit,
     onSwitchDomain: (String) -> Unit,
+    onAddDomain: (String, String, Boolean) -> Unit,
     onDeleteDomain: (String) -> Unit,
     onUpdatePreferences: ((UserPreferencesEntity) -> UserPreferencesEntity) -> Unit,
     onToggleIncognito: (Boolean) -> Unit,
@@ -143,10 +133,9 @@ fun LibraryScreen(
     onOpenPlayLibrary: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    var searchText by rememberSaveable { mutableStateOf("") }
-    var sort by rememberSaveable { mutableStateOf(LibrarySort.NEW_EPISODES) }
-    var selectedTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Theo dõi, 1 = Lịch sử, 2 = Nguồn & Cài đặt
+    var selectedTab by remember { mutableIntStateOf(0) } // 0 = Theo dõi, 1 = Lịch sử, 2 = Nguồn & Cài đặt
     var confirmClearHistory by remember { mutableStateOf(false) }
+    var showAddDomainDialog by remember { mutableStateOf(false) }
 
     Column(modifier = modifier.fillMaxSize()) {
         Surface(
@@ -193,7 +182,7 @@ fun LibraryScreen(
                     listOf(
                         Triple(0, "Theo dõi", Icons.Rounded.Bookmark),
                         Triple(1, "Lịch sử", Icons.Rounded.History),
-                        Triple(2, "Cài đặt", Icons.Rounded.Settings)
+                        Triple(2, "Nguồn & CĐ", Icons.Rounded.Settings)
                     ).forEach { (idx, label, icon) ->
                         FilterChip(
                             selected = selectedTab == idx,
@@ -247,39 +236,10 @@ fun LibraryScreen(
                         )
                     }
                 } else {
-                    val history = (historyState as? UiState.Success)?.data.orEmpty()
-                    val followed = remember(bookmarks, history, latestEpisodes) {
-                        Library.followed(bookmarks, history, latestEpisodes)
-                    }
-                    val shown = remember(followed, searchText, sort) { Library.arrange(followed, searchText, sort) }
                     LazyColumn(
                         contentPadding = PaddingValues(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        item {
-                            LibrarySearchField(
-                                value = searchText,
-                                placeholder = "Tìm trong ${bookmarks.size} phim",
-                                onValueChange = { searchText = it }
-                            )
-                        }
-                        item {
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items(LibrarySort.entries) { option ->
-                                    FilterChip(
-                                        selected = sort == option,
-                                        onClick = { sort = option },
-                                        label = { Text(option.label) },
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = AmberPrimary.copy(alpha = 0.22f),
-                                            selectedLabelColor = AmberPrimary
-                                        ),
-                                        modifier = Modifier.testTag("library_sort_${option.name}")
-                                    )
-                                }
-                            }
-                        }
-                        if (shown.isEmpty()) item { NothingFoundText(searchText) }
                         if (!webSession.isConnected) {
                             item {
                                 WebSyncPromptBanner(
@@ -288,8 +248,7 @@ fun LibraryScreen(
                                 )
                             }
                         }
-                        items(shown, key = { it.bookmark.slug }) { movie ->
-                            val bm = movie.bookmark
+                        items(bookmarks, key = { it.slug }) { bm ->
                             Surface(
                                 onClick = {
                                     onOpenMovie(
@@ -298,7 +257,7 @@ fun LibraryScreen(
                                             title = bm.title,
                                             posterUrl = bm.posterUrl,
                                             detailUrl = bm.detailUrl,
-                                            latestEpisodeLabel = movie.latestEpisode,
+                                            latestEpisodeLabel = bm.latestEpisode,
                                             audioType = bm.audioType
                                         )
                                     )
@@ -330,28 +289,10 @@ fun LibraryScreen(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            if (movie.newEpisodes > 0) {
-                                                StatusBadge(
-                                                    "${movie.newEpisodes} tập mới",
-                                                    AmberPrimary,
-                                                    MaterialTheme.colorScheme.onPrimary
-                                                )
-                                            }
-                                            if (movie.latestEpisode.isNotBlank()) {
-                                                StatusBadge(
-                                                    EpisodeLabels.display(movie.latestEpisode),
-                                                    AmberPrimary.copy(0.2f),
-                                                    AmberPrimary
-                                                )
+                                            if (bm.latestEpisode.isNotBlank()) {
+                                                StatusBadge(bm.latestEpisode, AmberPrimary.copy(0.2f), AmberPrimary)
                                             }
                                             StatusBadge(bm.audioType.ifBlank { "Vietsub" }, EmeraldContainer, EmeraldSub)
-                                        }
-                                        movie.lastWatched?.let {
-                                            Text(
-                                                text = "Đã xem đến ${EpisodeLabels.display(it.episodeLabel)}",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
                                         }
                                     }
                                     IconButton(onClick = { onRemoveBookmark(bm.slug) }) {
@@ -409,19 +350,10 @@ fun LibraryScreen(
                         )
                     }
                 } else {
-                    val shown = history.filter { Library.matches(it.title, searchText) }
                     LazyColumn(
                         contentPadding = PaddingValues(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        item {
-                            LibrarySearchField(
-                                value = searchText,
-                                placeholder = "Tìm trong lịch sử xem",
-                                onValueChange = { searchText = it }
-                            )
-                        }
-                        if (shown.isEmpty()) item { NothingFoundText(searchText) }
                         item {
                             IncognitoModeBanner(
                                 incognitoMode = incognitoMode,
@@ -456,7 +388,7 @@ fun LibraryScreen(
                                 }
                             }
                         }
-                        items(shown, key = { it.slug }) { h ->
+                        items(history, key = { it.slug }) { h ->
                             Surface(
                                 onClick = { onContinueHistory(h) },
                                 shape = RoundedCornerShape(14.dp),
@@ -488,9 +420,9 @@ fun LibraryScreen(
                                         val pct = (h.progressFraction * 100).toInt()
                                         Text(
                                             text = if (h.durationMs > 0L && pct > 0) {
-                                                "${EpisodeLabels.display(h.episodeLabel)} • $pct%"
+                                                "${h.episodeLabel} • $pct%"
                                             } else {
-                                                EpisodeLabels.display(h.episodeLabel)
+                                                h.episodeLabel
                                             },
                                             style = MaterialTheme.typography.bodySmall,
                                             color = AmberPrimary
@@ -548,37 +480,6 @@ fun LibraryScreen(
                         )
                     }
 
-                    // New-episode notifications
-                    item {
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainer,
-                            border = BorderStroke(1.dp, GlassBorder),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                SettingSwitchRow(
-                                    title = "Thông báo tập mới",
-                                    subtitle = "Kiểm tra phim đang theo dõi khoảng 3 giờ một lần khi có mạng",
-                                    checked = alertsEnabled,
-                                    onCheckedChange = onSwitchAlerts
-                                )
-                                if (alertsEnabled && !alertsAllowed) {
-                                    Text(
-                                        "Điện thoại đang chặn thông báo của HH3D nên bạn sẽ không nhận được.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.error
-                                    )
-                                    OutlinedButton(
-                                        onClick = onOpenAlertSettings,
-                                        border = BorderStroke(1.dp, GlassBorder),
-                                        modifier = Modifier.testTag("alerts_open_settings")
-                                    ) { Text("Mở cài đặt thông báo") }
-                                }
-                            }
-                        }
-                    }
-
                     // 3. Google Play Personal Library & In-App Update Card
                     item {
                         PlayLibraryUpdateCard(
@@ -590,42 +491,82 @@ fun LibraryScreen(
                         )
                     }
 
-                    // Source: always entered by hand
+                    // Auto-Update Shortlink Card (bit.ly/hh3d)
                     item {
                         Surface(
                             shape = RoundedCornerShape(16.dp),
                             color = MaterialTheme.colorScheme.surfaceContainer,
-                            border = BorderStroke(1.dp, GlassBorder),
+                            border = BorderStroke(1.dp, AmberPrimary.copy(alpha = 0.55f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
                                 modifier = Modifier.padding(16.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Text("Nguồn phim", style = MaterialTheme.typography.titleMedium)
-                                Text(activeDomain, style = MonoMetricStyle, color = EmeraldSub)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = AmberPrimary)
+                                    Text(
+                                        "Tự động cập nhật tên miền",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = AmberPrimary
+                                    )
+                                }
                                 Text(
-                                    "Khi trang đổi tên miền, hãy nhập địa chỉ mới. Theo dõi và lịch sử trên máy vẫn giữ nguyên.",
+                                    "Link rút gọn: ${preferences.resolverUrl.ifBlank { Hh3dCatalogDefaults.AUTO_RESOLVER_SHORTLINK }}\nKhi nhà mạng chặn hoặc web đổi đuôi tên miền, HH3D sẽ tự động đi theo link rút gọn để cập nhật nguồn mới.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                                Text(
+                                    "Nguồn đang dùng: $activeDomain",
+                                    style = MonoMetricStyle,
+                                    color = EmeraldSub
+                                )
                                 Button(
-                                    onClick = onChangeSource,
+                                    onClick = onResolveViaShortlink,
+                                    enabled = !isResolvingDomain,
                                     colors = ButtonDefaults.buttonColors(containerColor = AmberPrimary),
                                     shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(48.dp)
-                                        .testTag("settings_change_source_button")
+                                        .testTag("settings_resolve_shortlink_button")
                                 ) {
-                                    Text("Đổi nguồn", fontWeight = FontWeight.Bold)
+                                    if (isResolvingDomain) {
+                                        CircularProgressIndicator(
+                                            strokeWidth = 2.dp,
+                                            color = MaterialTheme.colorScheme.onPrimary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text("Đang dò bit.ly/hh3d...")
+                                    } else {
+                                        Text("Dò tên miền mới từ bit.ly/hh3d", fontWeight = FontWeight.Bold)
+                                    }
                                 }
                             }
                         }
                     }
 
+                    // Domain mirror list header
                     item {
-                        Text("Nguồn đã dùng", style = MaterialTheme.typography.titleMedium)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Danh sách tên miền nguồn", style = MaterialTheme.typography.titleMedium)
+                            TextButton(
+                                onClick = { showAddDomainDialog = true },
+                                modifier = Modifier.testTag("add_domain_button")
+                            ) {
+                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Thêm nguồn", color = AmberPrimary)
+                            }
+                        }
                     }
 
                     items(domains, key = { it.id.ifBlank { it.baseUrl } }) { dom ->
@@ -658,10 +599,12 @@ fun LibraryScreen(
                                         Text(dom.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         Text(dom.baseUrl, style = MonoMetricStyle, color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Normal)
                                     }
-                                    IconButton(onClick = { onCheckDomain(dom.baseUrl) }) {
-                                        Icon(Icons.Rounded.NetworkCheck, contentDescription = "Kiểm tra kết nối", tint = EmeraldSub)
+                                    if (!dom.resolverLink) {
+                                        IconButton(onClick = { onCheckDomain(dom.baseUrl) }) {
+                                            Icon(Icons.Rounded.NetworkCheck, contentDescription = "Kiểm tra tốc độ", tint = EmeraldSub)
+                                        }
                                     }
-                                    if (!isActive) {
+                                    if (!dom.resolverLink) {
                                         IconButton(onClick = { onDeleteDomain(dom.id) }) {
                                             Icon(Icons.Rounded.DeleteOutline, contentDescription = "Xóa tên miền")
                                         }
@@ -674,7 +617,7 @@ fun LibraryScreen(
                                         color = if (health.reachable) EmeraldSub else MaterialTheme.colorScheme.error
                                     )
                                 }
-                                if (!isActive) {
+                                if (!dom.resolverLink && !isActive) {
                                     OutlinedButton(
                                         onClick = { onSwitchDomain(dom.baseUrl) },
                                         border = BorderStroke(1.dp, GlassBorder),
@@ -682,6 +625,8 @@ fun LibraryScreen(
                                     ) {
                                         Text("Dùng tên miền này")
                                     }
+                                } else if (dom.resolverLink) {
+                                    StatusBadge("Link tự động cập nhật", AmberPrimary.copy(0.2f), AmberPrimary)
                                 }
                             }
                         }
@@ -701,6 +646,14 @@ fun LibraryScreen(
                                     Text("Trình phát & Chặn quảng cáo", style = MaterialTheme.typography.titleMedium)
                                 }
 
+                                SettingSwitchRow(
+                                    title = "Tự động cập nhật tên miền",
+                                    subtitle = "Tự dò qua bit.ly/hh3d khi nguồn bị chặn",
+                                    checked = preferences.autoResolveDomain,
+                                    onCheckedChange = { checked ->
+                                        onUpdatePreferences { it.copy(autoResolveDomain = checked) }
+                                    }
+                                )
                                 SettingSwitchRow(
                                     title = "Chặn quảng cáo & pop-up WebView",
                                     subtitle = "Chặn cửa sổ mới, catfish và chuyển hướng lạ",
@@ -768,6 +721,53 @@ fun LibraryScreen(
             },
             dismissButton = {
                 TextButton(onClick = { confirmClearHistory = false }) {
+                    Text("Hủy")
+                }
+            }
+        )
+    }
+
+    if (showAddDomainDialog) {
+        var nameInput by remember { mutableStateOf("") }
+        var urlInput by remember { mutableStateOf("https://") }
+        var isResolver by remember { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { showAddDomainDialog = false },
+            title = { Text("Thêm tên miền dự phòng") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = nameInput,
+                        onValueChange = { nameInput = it },
+                        label = { Text("Tên gợi nhớ") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = urlInput,
+                        onValueChange = { urlInput = it },
+                        label = { Text("Địa chỉ URL (https://...)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = isResolver, onCheckedChange = { isResolver = it })
+                        Text("Đây là link rút gọn tự chuyển hướng (vd: bit.ly/...)", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onAddDomain(nameInput, urlInput, isResolver)
+                        showAddDomainDialog = false
+                    }
+                ) {
+                    Text("Lưu nguồn")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddDomainDialog = false }) {
                     Text("Hủy")
                 }
             }
@@ -1368,36 +1368,4 @@ private fun SyncErrorBanner(
             }
         }
     }
-}
-
-@Composable
-private fun LibrarySearchField(value: String, placeholder: String, onValueChange: (String) -> Unit) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = onValueChange,
-        placeholder = { Text(placeholder, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = AmberPrimary) },
-        trailingIcon = {
-            if (value.isNotEmpty()) {
-                IconButton(onClick = { onValueChange("") }) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Xóa từ khóa")
-                }
-            }
-        },
-        singleLine = true,
-        shape = RoundedCornerShape(14.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("library_search_input")
-    )
-}
-
-@Composable
-private fun NothingFoundText(query: String) {
-    Text(
-        text = "Không có phim nào khớp \"${query.trim()}\".",
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(vertical = 12.dp)
-    )
 }

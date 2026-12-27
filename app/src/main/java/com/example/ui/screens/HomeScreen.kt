@@ -83,6 +83,7 @@ import com.example.ui.theme.GlassSurface
 fun HomeScreen(
     homeState: UiState<HomeFeed>,
     activeDomain: String,
+    isResolvingDomain: Boolean,
     history: List<WatchHistoryEntity>,
     bookmarks: List<BookmarkEntity>,
     isLoadingMore: Boolean,
@@ -90,6 +91,7 @@ fun HomeScreen(
     onToggleIncognito: () -> Unit,
     onOpenAccount: () -> Unit,
     onRefresh: () -> Unit,
+    onAutoResolveDomain: () -> Unit,
     onOpenDomainSheet: () -> Unit,
     onOpenSearch: () -> Unit,
     onOpenMovie: (MovieCard) -> Unit,
@@ -123,9 +125,8 @@ fun HomeScreen(
                 Hh3dBrandMark()
 
                 Row(
-                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.End
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Surface(
                         onClick = onOpenDomainSheet,
@@ -133,8 +134,6 @@ fun HomeScreen(
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         border = BorderStroke(1.dp, GlassBorder),
                         modifier = Modifier
-                            .weight(1f, fill = false)
-                            .padding(start = 8.dp)
                             .testTag("home_domain_chip")
                     ) {
                         Row(
@@ -143,9 +142,9 @@ fun HomeScreen(
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Language,
+                                imageVector = if (isResolvingDomain) Icons.Rounded.Sync else Icons.Rounded.Language,
                                 contentDescription = "Chọn tên miền",
-                                tint = EmeraldSub,
+                                tint = if (isResolvingDomain) AmberPrimary else EmeraldSub,
                                 modifier = Modifier.size(14.dp)
                             )
                             Text(
@@ -328,7 +327,7 @@ fun HomeScreen(
                                     message = homeState.message,
                                     hint = homeState.causeHint,
                                     onRetry = onRefresh,
-                                    onChangeSource = onOpenDomainSheet
+                                    onAutoResolveDomain = onAutoResolveDomain
                                 )
                             }
                             if (history.isNotEmpty()) {

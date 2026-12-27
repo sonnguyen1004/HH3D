@@ -1,12 +1,7 @@
 package com.example
 
-import android.Manifest
 import android.app.Activity
-import android.content.Context
-import android.content.Intent
-import android.os.Build
 import android.os.Bundle
-import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -69,7 +64,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -78,15 +72,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.core.net.toUri
-import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.data.Hh3dHybridUserDataSource
-import com.example.data.alerts.NewEpisodeAlerts
-import com.example.data.alerts.NewEpisodeNotifier
+import com.example.data.firebase.signOutUser
 import com.example.data.local.LocalBackupManager
 import com.example.data.local.LocalRoomDataSource
 import com.example.data.model.EpisodeItem
@@ -94,17 +86,12 @@ import com.example.data.model.Hh3dCatalogDefaults
 import com.example.data.model.MovieDetail
 import com.example.data.model.PlayerMode
 import com.example.data.model.UiState
-import com.example.data.model.WatchHistoryEntity
 import com.example.data.preferences.LocalPrefsStore
 import com.example.data.scraper.Hh3dNetworkClient
 import com.example.data.scraper.Hh3dRepository
 import com.example.data.update.PlayUpdateHelper
 import com.example.data.web.Hh3dWebSessionStore
 import com.example.data.web.Hh3dWebSyncClient
-import com.example.data.web.SavedLoginStore
-import com.example.data.model.SourceAddress
-import com.example.ui.components.ChangeSourceDialog
-import com.example.ui.components.ReloginDialog
 import com.example.ui.components.AccountManagementSheet
 import com.example.ui.components.Hh3dWebAuthSheet
 import com.example.ui.screens.ExploreScreen
@@ -121,30 +108,18 @@ import com.example.ui.theme.MonoMetricStyle
 import com.example.ui.theme.SurfaceLow
 import com.example.ui.viewmodel.DetailPlayerViewModel
 import com.example.ui.viewmodel.MainAppViewModel
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 class MainActivity : ComponentActivity() {
-
-    /** Page of the Phim a tapped notification asks for, until it has been opened. */
-    private val requestedMovie = MutableStateFlow<String?>(null)
-
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        setIntent(intent)
-        NewEpisodeNotifier.movieUrlOf(intent)?.let { requestedMovie.value = it }
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) requestedMovie.value = NewEpisodeNotifier.movieUrlOf(intent)
         enableEdgeToEdge()
         setContent {
             Hh3dTheme {
-                Hh3dMainApp(requestedMovie)
+                Hh3dMainApp()
             }
         }
     }
@@ -170,20 +145,12 @@ private data class PlayerSession(
     val initialSeekMs: Long
 )
 
-private fun openNotificationSettings(context: Context) {
-    val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-    } else {
-        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:${context.packageName}".toUri())
-    }
-    context.startActivity(intent)
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Hh3dMainApp(requestedMovie: MutableStateFlow<String?>) {
+private fun Hh3dMainApp() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
 
     val prefsStore = remember(context) { LocalPrefsStore(context) }
     val webSessionStore = remember(context) { Hh3dWebSessionStore(context) }
@@ -191,7 +158,6 @@ private fun Hh3dMainApp(requestedMovie: MutableStateFlow<String?>) {
     val webSyncClient = remember(networkClient, prefsStore, webSessionStore) {
         Hh3dWebSyncClient(networkClient, prefsStore, webSessionStore)
     }
-    val savedLoginStore = remember(context) { SavedLoginStore(context.applicationContext) }
     val hh3dRepo = remember(networkClient, prefsStore, webSyncClient) {
         Hh3dRepository(networkClient, prefsStore) { slug, postId ->
             webSyncClient.cachePostId(slug, postId)
@@ -214,9 +180,7 @@ private fun Hh3dMainApp(requestedMovie: MutableStateFlow<String?>) {
                     prefsStore = prefsStore,
                     webSessionStore = webSessionStore,
                     webSyncClient = webSyncClient,
-                    localRoomSource = localRoomSource,
-                    savedLoginStore = savedLoginStore,
-                    newEpisodeAlerts = NewEpisodeAlerts(context.applicationContext, prefsStore)
+                    localRoomSource = localRoomSource
                 )
             }
         }
@@ -291,41 +255,16 @@ private fun Hh3dMainApp(requestedMovie: MutableStateFlow<String?>) {
     }
 
     var currentTab by remember { mutableIntStateOf(0) }
-    // Keeps each tab's scroll position and choices while another screen is on top.
-    val tabStates = rememberSaveableStateHolder()
     var activeDetailUrl by remember { mutableStateOf<String?>(null) }
     var playerSession by remember { mutableStateOf<PlayerSession?>(null) }
     var showDomainSheet by remember { mutableStateOf(false) }
-    var showChangeSource by remember { mutableStateOf(false) }
     var showAccountSheet by remember { mutableStateOf(false) }
     var showWebAuthSheet by remember { mutableStateOf(false) }
 
-    val movieToOpen by requestedMovie.collectAsStateWithLifecycle()
-    LaunchedEffect(movieToOpen) {
-        val url = movieToOpen ?: return@LaunchedEffect
-        playerSession = null
-        activeDetailUrl = url
-        detailVm.loadMovieDetail(url, forceRefresh = true)
-        requestedMovie.value = null
+    val logoutUnifiedAccount: () -> Unit = {
+        mainVm.logoutWebAccount()
+        signOutUser(credentialManager, scope)
     }
-
-    val notifier = remember(context) { NewEpisodeNotifier(context.applicationContext) }
-    var alertsAllowed by remember { mutableStateOf(notifier.isAllowed()) }
-    LifecycleResumeEffect(notifier) {
-        alertsAllowed = notifier.isAllowed()
-        onPauseOrDispose { }
-    }
-    val alertPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted -> mainVm.setNewEpisodeAlerts(true, allowedByPhone = granted) }
-    val switchAlerts: (Boolean) -> Unit = { enabled ->
-        if (enabled && !alertsAllowed && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            alertPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-        } else {
-            mainVm.setNewEpisodeAlerts(enabled)
-        }
-    }
-    val alertsEnabled by mainVm.newEpisodeAlertsEnabled.collectAsStateWithLifecycle()
 
     val bookmarksState by mainVm.bookmarksState.collectAsStateWithLifecycle()
     val historyState by mainVm.historyState.collectAsStateWithLifecycle()
@@ -333,8 +272,7 @@ private fun Hh3dMainApp(requestedMovie: MutableStateFlow<String?>) {
     val preferences by mainVm.preferencesState.collectAsStateWithLifecycle()
     val activeDomain by mainVm.activeDomain.collectAsStateWithLifecycle()
     val domainHealthMap by mainVm.domainHealthMap.collectAsStateWithLifecycle()
-    val sourceChange by mainVm.sourceChange.collectAsStateWithLifecycle()
-    val reloginPrompt by mainVm.reloginPrompt.collectAsStateWithLifecycle()
+    val isResolvingDomain by mainVm.isResolvingDomain.collectAsStateWithLifecycle()
     val incognitoMode by mainVm.incognitoModeState.collectAsStateWithLifecycle()
     val localHistoryCount by mainVm.localHistoryCount.collectAsStateWithLifecycle()
     val webSession by mainVm.webSessionState.collectAsStateWithLifecycle()
@@ -350,8 +288,6 @@ private fun Hh3dMainApp(requestedMovie: MutableStateFlow<String?>) {
     val selectedStatusSlug by mainVm.selectedStatusSlug.collectAsStateWithLifecycle()
     val selectedGenreSlug by mainVm.selectedGenreSlug.collectAsStateWithLifecycle()
     val exploreMoviesState by mainVm.exploreMoviesState.collectAsStateWithLifecycle()
-    val exploreMore by mainVm.exploreMore.collectAsStateWithLifecycle()
-    val latestEpisodes by mainVm.latestEpisodes.collectAsStateWithLifecycle()
     val rankPeriod by mainVm.rankPeriod.collectAsStateWithLifecycle()
     val rankingsState by mainVm.rankingsState.collectAsStateWithLifecycle()
 
@@ -368,37 +304,15 @@ private fun Hh3dMainApp(requestedMovie: MutableStateFlow<String?>) {
 
     val forceWebViewMode = PlayerMode.fromRaw(preferences.playerMode) == PlayerMode.WEBVIEW
 
-    val continueWatching: (WatchHistoryEntity) -> Unit = { item ->
-        if (item.completed || item.episodeUrl.isBlank()) {
-            // That Tập is finished: show the Phim and go on with the next Tập when there is one.
-            activeDetailUrl = item.detailUrl
-            detailVm.loadMovieDetail(item.detailUrl, forceRefresh = true) { movie ->
-                val next = detailVm.episodeAfter(movie, item)
-                if (next != null && activeDetailUrl == item.detailUrl && playerSession == null) {
-                    playerSession = PlayerSession(movie, next.second, 0L)
-                    detailVm.openEpisode(movie, next.second, next.first, forceWebViewMode)
-                }
-            }
-        } else {
-            val (movie, episode) = detailVm.resume(item, forceWebViewMode)
-            playerSession = PlayerSession(movie, episode, item.positionMs)
-        }
-    }
-
     // Overlay screens (Player > Detail > Main 4-tab shell)
     val currentSession = playerSession
     if (currentSession != null) {
-        val sessionSlug = Hh3dCatalogDefaults.sanitizeId(currentSession.movie.slug)
-        // A resumed Phim starts from what Lịch sử knows and is completed once its page has loaded.
-        val sessionMovie = (detailState as? UiState.Success)?.data
-            ?.takeIf { Hh3dCatalogDefaults.sanitizeId(it.slug) == sessionSlug }
-            ?: currentSession.movie
         Scaffold(
             snackbarHost = { SnackbarHost(snackbarHostState) },
             containerColor = BgObsidian
         ) { innerPadding ->
             VideoPlayerScreen(
-                movie = sessionMovie,
+                movie = currentSession.movie,
                 currentEpisode = selectedEp ?: currentSession.episode,
                 servers = servers,
                 selectedServerIndex = selectedServerIdx,
@@ -411,21 +325,19 @@ private fun Hh3dMainApp(requestedMovie: MutableStateFlow<String?>) {
                 onToggleIncognito = { mainVm.toggleIncognitoMode() },
                 onBack = { playerSession = null },
                 onSelectEpisode = { nextEp ->
-                    // The saved position belongs to the first opening only, not to coming back to that Tập.
-                    playerSession = currentSession.copy(initialSeekMs = 0L)
-                    detailVm.openEpisode(sessionMovie, nextEp, selectedServerIdx, forceWebViewMode)
+                    detailVm.openEpisode(currentSession.movie, nextEp, selectedServerIdx, forceWebViewMode)
                 },
                 onSelectServer = { idx ->
-                    detailVm.switchServer(idx, sessionMovie, forceWebViewMode)
+                    detailVm.switchServer(idx, currentSession.movie, forceWebViewMode)
                 },
                 onForceWebView = {
                     detailVm.fallbackToWebView(selectedEp ?: currentSession.episode)
                 },
                 onAdBlocked = { detailVm.incrementBlockedAds() },
-                onProgressTick = { episode, pos, dur, done ->
+                onProgressTick = { pos, dur, done ->
                     detailVm.persistProgress(
-                        sessionMovie,
-                        episode,
+                        currentSession.movie,
+                        selectedEp ?: currentSession.episode,
                         pos,
                         dur,
                         done
@@ -454,15 +366,12 @@ private fun Hh3dMainApp(requestedMovie: MutableStateFlow<String?>) {
                 historyItem = historyItem,
                 onBack = { activeDetailUrl = null },
                 onRetry = { detailVm.loadMovieDetail(detailUrl, forceRefresh = true) },
-                onChangeSource = {
-                    activeDetailUrl = null
-                    showDomainSheet = true
-                },
+                onAutoResolveDomain = { mainVm.resolveDomainViaShortlink() },
                 onToggleBookmark = { movie ->
                     mainVm.toggleBookmark(detailVm.toMovieCard(movie))
                 },
                 onPlayEpisode = { movie, ep, serverIdx ->
-                    val seek = historyItem?.takeIf { it.episodeSlug == ep.slug && !it.completed }?.positionMs ?: 0L
+                    val seek = if (historyItem?.episodeSlug == ep.slug) historyItem.positionMs else 0L
                     playerSession = PlayerSession(movie, ep, seek)
                     detailVm.openEpisode(movie, ep, serverIdx, forceWebViewMode)
                 },
@@ -561,11 +470,11 @@ private fun Hh3dMainApp(requestedMovie: MutableStateFlow<String?>) {
                 }
 
                 Box(modifier = Modifier.weight(1f)) {
-                    tabStates.SaveableStateProvider(currentTab) {
                     when (currentTab) {
                         0 -> HomeScreen(
                             homeState = homeState,
                             activeDomain = activeDomain,
+                            isResolvingDomain = isResolvingDomain,
                             history = history,
                             bookmarks = bookmarks,
                             isLoadingMore = isLoadingMoreHome,
@@ -573,13 +482,17 @@ private fun Hh3dMainApp(requestedMovie: MutableStateFlow<String?>) {
                             onToggleIncognito = { mainVm.toggleIncognitoMode() },
                             onOpenAccount = { showAccountSheet = true },
                             onRefresh = { mainVm.loadHome(forceRefresh = true) },
+                            onAutoResolveDomain = { mainVm.resolveDomainViaShortlink() },
                             onOpenDomainSheet = { showDomainSheet = true },
                             onOpenSearch = { currentTab = 2 },
                             onOpenMovie = { movie ->
                                 activeDetailUrl = movie.detailUrl
                                 detailVm.loadMovieDetail(movie.detailUrl, forceRefresh = true)
                             },
-                            onContinueHistory = continueWatching,
+                            onContinueHistory = { h ->
+                                activeDetailUrl = h.detailUrl
+                                detailVm.loadMovieDetail(h.detailUrl, forceRefresh = true)
+                            },
                             onToggleBookmark = { mainVm.toggleBookmark(it) },
                             onSeeAllStatus = { status ->
                                 currentTab = 2
@@ -602,7 +515,7 @@ private fun Hh3dMainApp(requestedMovie: MutableStateFlow<String?>) {
                             bookmarks = bookmarks,
                             onSelectDay = { mainVm.selectScheduleDay(it) },
                             onRefresh = { mainVm.loadSchedule(forceRefresh = true) },
-                            onChangeSource = { showDomainSheet = true },
+                            onAutoResolveDomain = { mainVm.resolveDomainViaShortlink() },
                             onOpenMovie = { movie ->
                                 activeDetailUrl = movie.detailUrl
                                 detailVm.loadMovieDetail(movie.detailUrl, forceRefresh = true)
@@ -616,8 +529,6 @@ private fun Hh3dMainApp(requestedMovie: MutableStateFlow<String?>) {
                             selectedGenreSlug = selectedGenreSlug,
                             recentSearches = preferences.recentSearches,
                             moviesState = exploreMoviesState,
-                            loadMoreState = exploreMore,
-                            onLoadMore = { mainVm.loadMoreExplore() },
                             rankPeriod = rankPeriod,
                             rankingsState = rankingsState,
                             onSearchChange = { mainVm.onSearchQueryChanged(it) },
@@ -627,7 +538,7 @@ private fun Hh3dMainApp(requestedMovie: MutableStateFlow<String?>) {
                             onClearRecentSearches = { mainVm.clearRecentSearches() },
                             onSelectRankPeriod = { mainVm.selectRankPeriod(it) },
                             onRetryExplore = { mainVm.loadExplore() },
-                            onChangeSource = { showDomainSheet = true },
+                            onAutoResolveDomain = { mainVm.resolveDomainViaShortlink() },
                             onOpenMovie = { movie ->
                                 activeDetailUrl = movie.detailUrl
                                 detailVm.loadMovieDetail(movie.detailUrl, forceRefresh = true)
@@ -637,28 +548,28 @@ private fun Hh3dMainApp(requestedMovie: MutableStateFlow<String?>) {
                         else -> LibraryScreen(
                             bookmarksState = bookmarksState,
                             historyState = historyState,
-                            latestEpisodes = latestEpisodes,
-                            alertsEnabled = alertsEnabled,
-                            alertsAllowed = alertsAllowed,
-                            onSwitchAlerts = switchAlerts,
-                            onOpenAlertSettings = { openNotificationSettings(context) },
                             domainsState = domainsState,
                             preferences = preferences,
                             activeDomain = activeDomain,
                             domainHealthMap = domainHealthMap,
+                            isResolvingDomain = isResolvingDomain,
                             incognitoMode = incognitoMode,
                             localHistoryCount = localHistoryCount,
                             onOpenMovie = { movie ->
                                 activeDetailUrl = movie.detailUrl
                                 detailVm.loadMovieDetail(movie.detailUrl, forceRefresh = true)
                             },
-                            onContinueHistory = continueWatching,
+                            onContinueHistory = { h ->
+                                activeDetailUrl = h.detailUrl
+                                detailVm.loadMovieDetail(h.detailUrl, forceRefresh = true)
+                            },
                             onRemoveBookmark = { mainVm.removeBookmark(it) },
                             onRemoveHistory = { mainVm.removeHistory(it) },
                             onClearAllHistory = { mainVm.clearAllHistory() },
-                            onChangeSource = { showChangeSource = true },
+                            onResolveViaShortlink = { mainVm.resolveDomainViaShortlink() },
                             onCheckDomain = { mainVm.checkDomain(it) },
-                            onSwitchDomain = { mainVm.changeSource(it) },
+                            onSwitchDomain = { mainVm.switchActiveDomain(it) },
+                            onAddDomain = { name, url, isRes -> mainVm.addDomainMirror(name, url, isRes) },
                             onDeleteDomain = { mainVm.deleteDomainMirror(it) },
                             onUpdatePreferences = { mainVm.updatePreferences(it) },
                             onToggleIncognito = { enabled -> mainVm.setIncognitoMode(enabled) },
@@ -671,7 +582,7 @@ private fun Hh3dMainApp(requestedMovie: MutableStateFlow<String?>) {
                                 mainVm.clearWebAuthError()
                                 showWebAuthSheet = true
                             },
-                            onLogoutAccount = { mainVm.logoutWebAccount() },
+                            onLogoutAccount = logoutUnifiedAccount,
                             playUpdateState = playUpdateState,
                             onCheckPlayUpdate = { playUpdateHelper.checkForUpdates(silent = false) },
                             onStartPlayUpdate = {
@@ -683,13 +594,12 @@ private fun Hh3dMainApp(requestedMovie: MutableStateFlow<String?>) {
                             onOpenPlayLibrary = { playUpdateHelper.openPlayStoreListing(context) }
                         )
                     }
-                    }
                 }
             }
         }
     }
 
-    // Quick source switcher
+    // Quick Domain Switcher Sheet with bit.ly/hh3d auto-resolver
     if (showDomainSheet) {
         ModalBottomSheet(
             onDismissRequest = { showDomainSheet = false },
@@ -702,33 +612,45 @@ private fun Hh3dMainApp(requestedMovie: MutableStateFlow<String?>) {
                     .padding(bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text("Chọn nguồn", style = MaterialTheme.typography.titleLarge)
+                Text("Chọn nguồn & Tự cập nhật tên miền", style = MaterialTheme.typography.titleLarge)
                 Text(
-                    "Khi trang đổi tên miền, nhập địa chỉ mới để tiếp tục xem.",
+                    "Khi nhà mạng chặn hoặc hoathinh3d đổi đuôi tên miền, nhấn nút bên dưới để tự dò tên miền mới nhất từ bit.ly/hh3d.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Button(
                     onClick = {
+                        mainVm.resolveDomainViaShortlink()
                         showDomainSheet = false
-                        showChangeSource = true
                     },
+                    enabled = !isResolvingDomain,
                     colors = ButtonDefaults.buttonColors(containerColor = AmberPrimary),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(50.dp)
-                        .testTag("sheet_enter_source_button")
+                        .testTag("sheet_resolve_bitly_button")
                 ) {
-                    Text("Nhập tên miền mới", fontWeight = FontWeight.Bold)
+                    if (isResolvingDomain) {
+                        CircularProgressIndicator(
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                    } else {
+                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
+                    Text("Tự động cập nhật từ bit.ly/hh3d", fontWeight = FontWeight.Bold)
                 }
 
-                domains.forEach { dom ->
+                domains.filterNot { it.resolverLink }.forEach { dom ->
                     val isActive = Hh3dCatalogDefaults.normalizeOrigin(dom.baseUrl) ==
                         Hh3dCatalogDefaults.normalizeOrigin(activeDomain)
                     Surface(
                         onClick = {
-                            mainVm.changeSource(dom.baseUrl)
+                            mainVm.switchActiveDomain(dom.baseUrl)
                             showDomainSheet = false
                         },
                         shape = RoundedCornerShape(12.dp),
@@ -765,28 +687,6 @@ private fun Hh3dMainApp(requestedMovie: MutableStateFlow<String?>) {
         }
     }
 
-    if (showChangeSource) {
-        val closeDialog = {
-            mainVm.clearSourceChangeError()
-            showChangeSource = false
-        }
-        ChangeSourceDialog(
-            isChecking = sourceChange.isChecking,
-            error = sourceChange.error,
-            onSubmit = { address -> mainVm.changeSource(address, onChanged = closeDialog) },
-            onDismiss = { if (!sourceChange.isChecking) closeDialog() }
-        )
-    }
-
-    reloginPrompt?.let { prompt ->
-        ReloginDialog(
-            host = SourceAddress.hostOf(prompt.origin),
-            username = prompt.username,
-            onConfirm = { mainVm.confirmRelogin() },
-            onDismiss = { mainVm.dismissRelogin() }
-        )
-    }
-
     if (showAccountSheet) {
         AccountManagementSheet(
             bookmarkCount = bookmarks.size,
@@ -801,7 +701,7 @@ private fun Hh3dMainApp(requestedMovie: MutableStateFlow<String?>) {
                 mainVm.clearWebAuthError()
                 showWebAuthSheet = true
             },
-            onLogoutAccount = { mainVm.logoutWebAccount() },
+            onLogoutAccount = logoutUnifiedAccount,
             onRetrySync = { mainVm.retryCloudSync() },
             onExportBackup = triggerExportBackup,
             onImportBackup = triggerImportBackup,
@@ -829,8 +729,8 @@ private fun Hh3dMainApp(requestedMovie: MutableStateFlow<String?>) {
                 mainVm.clearWebAuthError()
                 showWebAuthSheet = false
             },
-            onPasswordLogin = { username, password, remember ->
-                mainVm.loginWebWithPassword(activeDomain, username, password, remember) {
+            onPasswordLogin = { username, password ->
+                mainVm.loginWebWithPassword(username, password) {
                     showWebAuthSheet = false
                 }
             },

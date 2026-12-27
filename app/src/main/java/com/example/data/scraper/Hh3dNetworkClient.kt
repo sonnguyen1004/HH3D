@@ -2,8 +2,6 @@ package com.example.data.scraper
 
 import com.example.data.model.DomainCheckResult
 import com.example.data.model.Hh3dCatalogDefaults
-import com.example.data.model.SourceAddress
-import com.example.data.model.SourceMovedException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Cookie
@@ -36,8 +34,13 @@ class Hh3dNetworkClient {
     }
 
     private val cookieStore = ConcurrentHashMap<String, MutableList<Cookie>>()
+    private val sharedSessionCookies = ConcurrentHashMap<String, String>()
 
-    // Cookies are kept per host, so a session never reaches any site but the one that issued it.
+    private fun isHh3dHost(host: String): Boolean {
+        val lower = host.lowercase()
+        return lower.contains("hoathinh3d") || lower.contains("hh3d")
+    }
+
     private val inMemoryCookieJar = object : CookieJar {
         override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
             val host = url.host
@@ -46,6 +49,11 @@ class Hh3dNetworkClient {
                 cookies.forEach { incoming ->
                     list.removeAll { it.name == incoming.name && it.path == incoming.path }
                     list.add(incoming)
+                    if (isHh3dHost(host) && (incoming.name.startsWith("wordpress_") || incoming.name.startsWith("wp-"))) {
+                        if (incoming.value.isNotBlank() && incoming.expiresAt > System.currentTimeMillis()) {
+                            sharedSessionCookies[incoming.name] = incoming.value
+                        }
+                    }
                 }
             }
         }
@@ -58,6 +66,22 @@ class Hh3dNetworkClient {
                 list.removeAll { it.expiresAt < now }
                 result.addAll(list)
             }
+            if (isHh3dHost(url.host) && sharedSessionCookies.isNotEmpty()) {
+                val existingNames = result.map { it.name }.toSet()
+                sharedSessionCookies.forEach { (name, value) ->
+                    if (!existingNames.contains(name) && value.isNotBlank()) {
+                        result.add(
+                            Cookie.Builder()
+                                .hostOnlyDomain(url.host)
+                                .path("/")
+                                .name(name)
+                                .value(value)
+                                .apply { if (url.isHttps) secure() }
+                                .build()
+                        )
+                    }
+                }
+            }
             return result
         }
     }
@@ -68,6 +92,10 @@ class Hh3dNetworkClient {
         val parsed = parseCookieHeader(rawCookieHeader)
         if (parsed.isEmpty()) return
 
+        sharedSessionCookies.clear()
+        parsed.forEach { (name, value) ->
+            sharedSessionCookies[name] = value
+        }
         if (host.isNotBlank()) {
             val list = cookieStore.getOrPut(host) { mutableListOf() }
             synchronized(list) {
@@ -90,6 +118,9 @@ class Hh3dNetworkClient {
     fun exportCookieHeader(origin: String): String {
         val host = runCatching { java.net.URI(Hh3dCatalogDefaults.normalizeOrigin(origin)).host.orEmpty() }.getOrDefault("")
         val merged = linkedMapOf<String, String>()
+        sharedSessionCookies.forEach { (k, v) ->
+            if (v.isNotBlank()) merged[k] = v
+        }
         val hostCookies = cookieStore[host].orEmpty()
         synchronized(hostCookies) {
             val now = System.currentTimeMillis()
@@ -101,6 +132,7 @@ class Hh3dNetworkClient {
     }
 
     fun clearSessionCookies() {
+        sharedSessionCookies.clear()
         cookieStore.clear()
     }
 
@@ -145,15 +177,6 @@ class Hh3dNetworkClient {
         .followSslRedirects(false)
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(8, TimeUnit.SECONDS)
-        .build()
-
-    /**
-     * Never follows redirects by itself. Reads go through [getWithinSite]; sends stop at any redirect,
-     * because a 307/308 would replay the body, password included, elsewhere.
-     */
-    private val sourceClient: OkHttpClient = httpClient.newBuilder()
-        .followRedirects(false)
-        .followSslRedirects(false)
         .build()
 
     data class HtmlFetchResponse(
@@ -228,16 +251,10 @@ class Hh3dNetworkClient {
                 if (v.isNotBlank()) reqBuilder.header(k, v)
             }
             try {
-                sourceClient.newCall(reqBuilder.build()).execute().use { response ->
+                httpClient.newCall(reqBuilder.build()).execute().use { response ->
                     val body = response.body?.string().orEmpty()
                     val finalUrl = response.request.url.toString()
                     val finalOrigin = Hh3dCatalogDefaults.normalizeOrigin(finalUrl)
-                    if (response.isRedirect) {
-                        val target = response.header("Location")?.let { response.request.url.resolve(it) }
-                        if (target != null) {
-                            throw SourceMovedException(Hh3dCatalogDefaults.normalizeOrigin(target.toString()))
-                        }
-                    }
                     if (looksLikeChallengePage(body) || (response.code == 403 && !body.trimStart().startsWith("{"))) {
                         lastError = WebApiHttpException(
                             response.code,
@@ -261,29 +278,11 @@ class Hh3dNetworkClient {
                 }
             } catch (e: WebApiHttpException) {
                 throw e
-            } catch (e: SourceMovedException) {
-                throw e
             } catch (e: IOException) {
                 lastError = e
             }
         }
         throw lastError ?: IOException("Không thể kết nối tới $url")
-    }
-
-    /** Follows redirects inside the same website; a hop to another one is reported without contacting it. */
-    private fun getWithinSite(request: Request): Response {
-        var current = request
-        repeat(8) {
-            val response = sourceClient.newCall(current).execute()
-            val next = response.takeIf { it.isRedirect }?.header("Location")?.let { response.request.url.resolve(it) }
-                ?: return response
-            response.close()
-            if (!SourceAddress.isSameSite(request.url.toString(), next.toString())) {
-                throw SourceMovedException(Hh3dCatalogDefaults.normalizeOrigin(next.toString()))
-            }
-            current = current.newBuilder().url(next).build()
-        }
-        throw IOException("Nguồn chuyển hướng quá nhiều lần.")
     }
 
     private suspend fun fetchWithUaFallback(
@@ -307,7 +306,7 @@ class Hh3dNetworkClient {
                 if (v.isNotBlank()) reqBuilder.header(k, v)
             }
             try {
-                getWithinSite(reqBuilder.build()).use { response ->
+                httpClient.newCall(reqBuilder.build()).execute().use { response ->
                     val body = response.body?.string().orEmpty()
                     val finalUrl = response.request.url.toString()
                     val finalOrigin = Hh3dCatalogDefaults.normalizeOrigin(finalUrl)
@@ -329,8 +328,6 @@ class Hh3dNetworkClient {
                         )
                     }
                 }
-            } catch (e: SourceMovedException) {
-                throw e
             } catch (e: WebApiHttpException) {
                 throw e
             } catch (e: IOException) {
@@ -340,6 +337,91 @@ class Hh3dNetworkClient {
         }
         throw lastError ?: IOException("Không thể kết nối tới $url")
     }
+
+    /**
+     * Resolves a redirect shortlink (like https://bit.ly/hh3d) by walking Location hops manually
+     * so we reliably capture the latest active domain even if the final page itself uses JS/CF.
+     */
+    suspend fun resolveLatestDomain(shortlinkUrl: String): DomainCheckResult =
+        withContext(Dispatchers.IO) {
+            val startMs = System.currentTimeMillis()
+            var currentUrl = shortlinkUrl.trim().ifBlank { Hh3dCatalogDefaults.AUTO_RESOLVER_SHORTLINK }
+            if (!currentUrl.startsWith("http://") && !currentUrl.startsWith("https://")) {
+                currentUrl = "https://$currentUrl"
+            }
+
+            try {
+                var hops = 0
+                var lastCode = 0
+                while (hops < 8) {
+                    val req = Request.Builder()
+                        .url(currentUrl)
+                        .get()
+                        .header("User-Agent", PRIMARY_USER_AGENT)
+                        .build()
+                    val response: Response = noRedirectClient.newCall(req).execute()
+                    response.use { res ->
+                        lastCode = res.code
+                        if (res.code in 300..399) {
+                            val location = res.header("Location")
+                            if (!location.isNullOrBlank()) {
+                                val nextUrl = res.request.url.resolve(location)?.toString() ?: location
+                                currentUrl = nextUrl
+                                hops++
+                            } else {
+                                break
+                            }
+                        } else {
+                            val body = res.body?.string().orEmpty()
+                            val metaTarget = extractMetaOrCanonicalRedirect(body)
+                            if (!metaTarget.isNullOrBlank() &&
+                                Hh3dCatalogDefaults.normalizeOrigin(metaTarget) != Hh3dCatalogDefaults.normalizeOrigin(currentUrl)
+                            ) {
+                                currentUrl = metaTarget
+                                hops++
+                            } else {
+                                hops = 99
+                            }
+                        }
+                    }
+                    if (hops >= 99) break
+                }
+
+                val latency = System.currentTimeMillis() - startMs
+                val resolvedOrigin = Hh3dCatalogDefaults.normalizeOrigin(currentUrl)
+                val shortHost = Hh3dCatalogDefaults.normalizeOrigin(shortlinkUrl)
+                val changed = resolvedOrigin != shortHost
+
+                DomainCheckResult(
+                    url = shortlinkUrl,
+                    reachable = changed || lastCode in 200..399,
+                    latencyMs = latency,
+                    statusCode = lastCode,
+                    resolvedUrl = resolvedOrigin,
+                    message = if (changed) {
+                        "Tìm thấy tên miền mới: $resolvedOrigin (${latency}ms)"
+                    } else {
+                        "Link chưa chuyển hướng sang tên miền khác (HTTP $lastCode)"
+                    }
+                )
+            } catch (e: Exception) {
+                val latency = System.currentTimeMillis() - startMs
+                val currentOrigin = Hh3dCatalogDefaults.normalizeOrigin(currentUrl)
+                val moved = currentOrigin != Hh3dCatalogDefaults.normalizeOrigin(shortlinkUrl)
+                DomainCheckResult(
+                    url = shortlinkUrl,
+                    reachable = moved,
+                    latencyMs = latency,
+                    statusCode = 0,
+                    resolvedUrl = if (moved) currentOrigin else null,
+                    message = if (moved) {
+                        "Đã dò được $currentOrigin trước khi kết nối bị gián đoạn"
+                    } else {
+                        "Không thể kết nối $shortlinkUrl: ${e.localizedMessage ?: "Lỗi mạng"}"
+                    }
+                )
+            }
+        }
 
     suspend fun resolveGoogleOAuthUrl(activeOrigin: String): String? = withContext(Dispatchers.IO) {
         val cleanOrigin = Hh3dCatalogDefaults.normalizeOrigin(activeOrigin)
@@ -374,7 +456,7 @@ class Hh3dNetworkClient {
                 .get()
                 .header("User-Agent", PRIMARY_USER_AGENT)
                 .build()
-            getWithinSite(req).use { res ->
+            httpClient.newCall(req).execute().use { res ->
                 val latency = System.currentTimeMillis() - startMs
                 val finalOrigin = Hh3dCatalogDefaults.normalizeOrigin(res.request.url.toString())
                 val reachable = res.code in 200..399
@@ -384,7 +466,6 @@ class Hh3dNetworkClient {
                     latencyMs = latency,
                     statusCode = res.code,
                     resolvedUrl = if (finalOrigin != target) finalOrigin else null,
-                    looksLikeSource = reachable && res.body?.string().orEmpty().contains("halim", ignoreCase = true),
                     message = when {
                         reachable && finalOrigin != target -> "Chuyển hướng → $finalOrigin (${latency}ms)"
                         reachable -> "Hoạt động tốt • HTTP ${res.code} (${latency}ms)"
@@ -393,14 +474,6 @@ class Hh3dNetworkClient {
                     }
                 )
             }
-        } catch (e: SourceMovedException) {
-            DomainCheckResult(
-                url = target,
-                reachable = false,
-                latencyMs = System.currentTimeMillis() - startMs,
-                resolvedUrl = e.newOrigin,
-                message = e.message.orEmpty()
-            )
         } catch (e: Exception) {
             val latency = System.currentTimeMillis() - startMs
             DomainCheckResult(
@@ -411,6 +484,15 @@ class Hh3dNetworkClient {
                 message = "Bị chặn hoặc mất mạng: ${e.localizedMessage ?: "Timeout"}"
             )
         }
+    }
+
+    private fun extractMetaOrCanonicalRedirect(html: String): String? {
+        if (html.isBlank()) return null
+        val metaRegex = Regex("""http-equiv\s*=\s*["']refresh["'][^>]*url\s*=\s*([^"'>\s]+)""", RegexOption.IGNORE_CASE)
+        metaRegex.find(html)?.groupValues?.getOrNull(1)?.let { return it.trim('"', '\'') }
+        val jsLocation = Regex("""window\.location(?:\.href)?\s*=\s*["'](https?://[^"']+)["']""", RegexOption.IGNORE_CASE)
+        jsLocation.find(html)?.groupValues?.getOrNull(1)?.let { return it }
+        return null
     }
 
     private fun looksLikeChallengePage(html: String): Boolean {

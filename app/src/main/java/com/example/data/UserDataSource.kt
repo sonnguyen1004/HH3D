@@ -46,7 +46,8 @@ interface UserDataSource {
 
     suspend fun upsertDomainMirror(
         name: String,
-        rawUrl: String
+        rawUrl: String,
+        resolverLink: Boolean = false
     ): Result<Unit>
 
     suspend fun deleteDomainMirror(docIdRaw: String): Result<Unit>

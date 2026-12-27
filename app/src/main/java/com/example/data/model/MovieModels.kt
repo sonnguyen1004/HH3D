@@ -91,8 +91,6 @@ data class DomainCheckResult(
     val latencyMs: Long = -1L,
     val statusCode: Int = 0,
     val resolvedUrl: String? = null,
-    /** The page carries the marks of the site theme this app knows how to read. */
-    val looksLikeSource: Boolean = false,
     val message: String = ""
 )
 
@@ -138,6 +136,7 @@ sealed interface UiState<out T> {
 }
 
 object Hh3dCatalogDefaults {
+    const val AUTO_RESOLVER_SHORTLINK = "https://bit.ly/hh3d"
     const val DEFAULT_DOMAIN = "https://hoathinh3d.si"
 
     val defaultGenres = listOf(

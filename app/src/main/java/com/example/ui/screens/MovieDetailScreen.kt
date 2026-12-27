@@ -68,7 +68,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.data.model.EpisodeItem
-import com.example.data.model.EpisodeLabels
 import com.example.data.model.EpisodeOrderHelper
 import com.example.data.model.MovieCard
 import com.example.data.model.MovieDetail
@@ -95,7 +94,7 @@ fun MovieDetailScreen(
     historyItem: WatchHistoryEntity?,
     onBack: () -> Unit,
     onRetry: () -> Unit,
-    onChangeSource: () -> Unit,
+    onAutoResolveDomain: () -> Unit,
     onToggleBookmark: (MovieDetail) -> Unit,
     onPlayEpisode: (MovieDetail, EpisodeItem, Int) -> Unit,
     onGenreClick: (String) -> Unit,
@@ -153,7 +152,7 @@ fun MovieDetailScreen(
                         message = detailState.message,
                         hint = detailState.causeHint,
                         onRetry = onRetry,
-                        onChangeSource = onChangeSource
+                        onAutoResolveDomain = onAutoResolveDomain
                     )
                 }
             }
@@ -387,8 +386,8 @@ fun MovieDetailScreen(
                                 Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = if (resumeEpisode != null) "Xem tiếp ${EpisodeLabels.display(resumeEpisode.label)}"
-                                    else if (primaryEpisode != null) "Xem ${EpisodeLabels.display(primaryEpisode.label)}"
+                                    text = if (resumeEpisode != null) "Xem tiếp ${resumeEpisode.label}"
+                                    else if (primaryEpisode != null) "Xem ${primaryEpisode.label}"
                                     else "Chưa có tập",
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
@@ -403,7 +402,6 @@ fun MovieDetailScreen(
                                     if (isBookmarked) AmberPrimary else GlassBorder
                                 ),
                                 shape = RoundedCornerShape(12.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp),
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(50.dp)

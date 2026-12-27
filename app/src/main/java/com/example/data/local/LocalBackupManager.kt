@@ -4,10 +4,12 @@ import android.content.Context
 import android.net.Uri
 import com.example.data.model.BookmarkEntity
 import com.example.data.model.WatchHistoryEntity
+import com.google.firebase.Timestamp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Date
 
 data class LocalBackupPayload(
     val history: List<WatchHistoryEntity>,
@@ -40,8 +42,8 @@ object LocalBackupManager {
                     put("durationMs", item.durationMs)
                     put("serverName", item.serverName)
                     put("completed", item.completed)
-                    put("createdAtMs", item.createdAtMs ?: System.currentTimeMillis())
-                    put("updatedAtMs", item.updatedAtMs ?: System.currentTimeMillis())
+                    put("createdAtMs", item.createdAt?.toDate()?.time ?: System.currentTimeMillis())
+                    put("updatedAtMs", item.updatedAt?.toDate()?.time ?: System.currentTimeMillis())
                 }
             )
         }
@@ -58,8 +60,8 @@ object LocalBackupManager {
                     put("latestEpisode", bm.latestEpisode)
                     put("audioType", bm.audioType)
                     put("sourceDomain", bm.sourceDomain)
-                    put("createdAtMs", bm.createdAtMs ?: System.currentTimeMillis())
-                    put("updatedAtMs", bm.updatedAtMs ?: System.currentTimeMillis())
+                    put("createdAtMs", bm.createdAt?.toDate()?.time ?: System.currentTimeMillis())
+                    put("updatedAtMs", bm.updatedAt?.toDate()?.time ?: System.currentTimeMillis())
                 }
             )
         }
@@ -94,8 +96,8 @@ object LocalBackupManager {
                         durationMs = obj.optLong("durationMs", 0L),
                         serverName = obj.optString("serverName"),
                         completed = obj.optBoolean("completed", false),
-                        createdAtMs = createdAtMs,
-                        updatedAtMs = updatedAtMs
+                        createdAt = Timestamp(Date(createdAtMs)),
+                        updatedAt = Timestamp(Date(updatedAtMs))
                     )
                 )
             }
@@ -118,8 +120,8 @@ object LocalBackupManager {
                         latestEpisode = obj.optString("latestEpisode"),
                         audioType = obj.optString("audioType", "Vietsub"),
                         sourceDomain = obj.optString("sourceDomain"),
-                        createdAtMs = createdAtMs,
-                        updatedAtMs = updatedAtMs
+                        createdAt = Timestamp(Date(createdAtMs)),
+                        updatedAt = Timestamp(Date(updatedAtMs))
                     )
                 )
             }

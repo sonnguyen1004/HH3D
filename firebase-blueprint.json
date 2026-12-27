@@ -1,0 +1,93 @@
+{
+  "entities": {
+    "Bookmark": {
+      "title": "Bookmark",
+      "description": "Phim hoạt hình 3D được người dùng theo dõi, lưu dưới /users/{userId}/bookmarks/{slug}",
+      "type": "object",
+      "properties": {
+        "slug": { "type": "string", "description": "ID duy nhất của phim (chuẩn hóa alphanumeric + gạch ngang)" },
+        "title": { "type": "string", "description": "Tên phim tiếng Việt" },
+        "posterUrl": { "type": "string", "description": "Đường dẫn ảnh poster phim" },
+        "detailUrl": { "type": "string", "description": "Đường dẫn trang chi tiết phim" },
+        "latestEpisode": { "type": "string", "description": "Nhãn tập mới nhất (vd: Tập 120)" },
+        "audioType": { "type": "string", "description": "Loại âm thanh (Vietsub / Thuyết minh)" },
+        "sourceDomain": { "type": "string", "description": "Tên miền nguồn lúc lưu" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp() khi tạo, bất biến khi cập nhật" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp() khi cập nhật" }
+      },
+      "required": ["slug", "title", "posterUrl", "detailUrl", "latestEpisode", "audioType", "sourceDomain", "createdAt", "updatedAt"]
+    },
+    "WatchHistory": {
+      "title": "WatchHistory",
+      "description": "Lịch sử xem và tiến độ từng tập của người dùng dưới /users/{userId}/history/{slug}",
+      "type": "object",
+      "properties": {
+        "slug": { "type": "string", "description": "Slug phim đã chuẩn hóa" },
+        "title": { "type": "string", "description": "Tên phim" },
+        "posterUrl": { "type": "string", "description": "Poster phim" },
+        "detailUrl": { "type": "string", "description": "URL chi tiết phim" },
+        "episodeSlug": { "type": "string", "description": "Slug tập phim đang xem" },
+        "episodeLabel": { "type": "string", "description": "Nhãn tập (vd: Tập 12)" },
+        "episodeUrl": { "type": "string", "description": "URL xem tập phim" },
+        "episodeIndex": { "type": "integer", "description": "Thứ tự tập" },
+        "positionMs": { "type": "integer", "description": "Vị trí phát hiện tại (ms)" },
+        "durationMs": { "type": "integer", "description": "Tổng thời lượng tập (ms)" },
+        "serverName": { "type": "string", "description": "Tên server phát gần nhất" },
+        "completed": { "type": "boolean", "description": "Đã xem gần hết/hoàn thành tập này" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp() khi tạo, bất biến" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp() khi cập nhật" }
+      },
+      "required": ["slug", "title", "posterUrl", "detailUrl", "episodeSlug", "episodeLabel", "episodeUrl", "episodeIndex", "positionMs", "durationMs", "serverName", "completed", "createdAt", "updatedAt"]
+    },
+    "DomainMirror": {
+      "title": "DomainMirror",
+      "description": "Tên miền nguồn hoặc link rút gọn tự động chuyển hướng dưới /users/{userId}/domains/{domainId}",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "description": "Tên gợi nhớ của tên miền" },
+        "baseUrl": { "type": "string", "description": "URL gốc (https://...)" },
+        "resolverLink": { "type": "boolean", "description": "Đánh dấu là link rút gọn tự cập nhật (vd: bit.ly/hh3d)" },
+        "enabled": { "type": "boolean", "description": "Trạng thái bật/tắt" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp() khi tạo, bất biến" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp() khi cập nhật" }
+      },
+      "required": ["name", "baseUrl", "resolverLink", "enabled", "createdAt", "updatedAt"]
+    },
+    "UserPreferences": {
+      "title": "UserPreferences",
+      "description": "Thiết lập trình phát, chặn quảng cáo và tên miền hoạt động dưới /users/{userId}/settings/{prefId}",
+      "type": "object",
+      "properties": {
+        "activeDomainUrl": { "type": "string", "description": "Tên miền đang dùng để tải phim" },
+        "resolverUrl": { "type": "string", "description": "Link rút gọn tự dò tên miền mới (mặc định https://bit.ly/hh3d)" },
+        "autoResolveDomain": { "type": "boolean", "description": "Tự động cập nhật tên miền qua link rút gọn khi bị chặn" },
+        "adBlockEnabled": { "type": "boolean", "description": "Bật chặn quảng cáo & pop-up trong WebView" },
+        "autoNextEpisode": { "type": "boolean", "description": "Tự chuyển tập tiếp theo" },
+        "preferDubbed": { "type": "boolean", "description": "Ưu tiên server Thuyết minh" },
+        "playerMode": { "type": "string", "enum": ["AUTO", "EXOPLAYER", "WEBVIEW"], "description": "Chế độ trình phát mặc định" },
+        "recentSearches": { "type": "array", "description": "Danh sách tối đa 15 từ khóa tìm kiếm gần đây" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp() khi tạo, bất biến" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp() khi cập nhật" }
+      },
+      "required": ["activeDomainUrl", "resolverUrl", "autoResolveDomain", "adBlockEnabled", "autoNextEpisode", "preferDubbed", "playerMode", "recentSearches", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/bookmarks/{slug}": {
+      "schema": { "$ref": "#/entities/Bookmark" },
+      "description": "Danh sách phim theo dõi riêng của từng người dùng"
+    },
+    "/users/{userId}/history/{slug}": {
+      "schema": { "$ref": "#/entities/WatchHistory" },
+      "description": "Lịch sử xem và tiến độ tập riêng của từng người dùng"
+    },
+    "/users/{userId}/domains/{domainId}": {
+      "schema": { "$ref": "#/entities/DomainMirror" },
+      "description": "Danh sách tên miền nguồn và link rút gọn dự phòng riêng của từng người dùng"
+    },
+    "/users/{userId}/settings/{prefId}": {
+      "schema": { "$ref": "#/entities/UserPreferences" },
+      "description": "Thiết lập trình phát và đồng bộ tên miền của người dùng (doc ID: preferences)"
+    }
+  }
+}
