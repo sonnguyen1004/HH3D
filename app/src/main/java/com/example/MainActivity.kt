@@ -69,6 +69,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -298,7 +299,8 @@ private fun Hh3dMainApp(requestedMovie: MutableStateFlow<String?>) {
     var showDomainSheet by remember { mutableStateOf(false) }
     var showChangeSource by remember { mutableStateOf(false) }
     var showAccountSheet by remember { mutableStateOf(false) }
-    var showWebAuthSheet by remember { mutableStateOf(false) }
+    // Saved because Android may recreate the activity behind the system account picker.
+    var showWebAuthSheet by rememberSaveable { mutableStateOf(false) }
 
     val movieToOpen by requestedMovie.collectAsStateWithLifecycle()
     LaunchedEffect(movieToOpen) {

@@ -25,6 +25,7 @@ import com.example.data.preferences.LocalPrefsStore
 import com.example.data.scraper.Hh3dRepository
 import com.example.data.scraper.LoadMoreState
 import com.example.data.scraper.MoviePager
+import com.example.data.web.WebLoginCookies
 import com.example.data.web.Hh3dWebSessionStore
 import com.example.data.web.Hh3dWebSyncClient
 import com.example.data.web.SavedLogin
@@ -672,6 +673,7 @@ class MainAppViewModel(
         viewModelScope.launch {
             savedLoginStore.clear()
             endWebSession()
+            WebLoginCookies.clearAll()
             syncRetryTrigger.value += 1
             _toastEvents.emit("Đã đăng xuất và xóa mật khẩu đã lưu trên máy.")
         }

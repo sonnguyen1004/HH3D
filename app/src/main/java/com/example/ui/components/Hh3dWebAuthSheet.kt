@@ -1,6 +1,9 @@
 package com.example.ui.components
 
+import android.accounts.AccountManager
 import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.graphics.Bitmap
 import android.os.Build
 import android.os.Message
@@ -14,6 +17,8 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.semantics.Role
 import androidx.compose.material3.Checkbox
 import androidx.compose.foundation.selection.toggleable
@@ -85,6 +90,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.model.Hh3dCatalogDefaults
 import com.example.data.player.AdBlockFilter
+import com.example.data.web.GoogleAccountHint
+import com.example.data.web.WebLoginCookies
 import com.example.ui.theme.AmberPrimary
 import com.example.ui.theme.BgObsidian
 import com.example.ui.theme.EmeraldContainer
@@ -110,9 +117,31 @@ fun Hh3dWebAuthSheet(
     var rememberPassword by remember { mutableStateOf(true) }
     var showPassword by remember { mutableStateOf(false) }
     var showGoogleWebDialog by remember { mutableStateOf(false) }
+    var chosenAccount by remember { mutableStateOf<String?>(null) }
 
     val cleanOrigin = Hh3dCatalogDefaults.normalizeOrigin(activeDomain)
     val hostLabel = cleanOrigin.removePrefix("https://").removePrefix("http://")
+
+    val accountPicker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val email = result.data?.getStringExtra(AccountManager.KEY_ACCOUNT_NAME)
+        if (result.resultCode == Activity.RESULT_OK && !email.isNullOrBlank()) {
+            WebLoginCookies.expireSourceLogin(cleanOrigin)
+            chosenAccount = email
+            showGoogleWebDialog = true
+        }
+    }
+
+    fun chooseGoogleAccount() {
+        chosenAccount = null
+        val picker = AccountManager.newChooseAccountIntent(
+            null, null, arrayOf("com.google"), null, null, null, null
+        )
+        try {
+            accountPicker.launch(picker)
+        } catch (_: ActivityNotFoundException) {
+            showGoogleWebDialog = true
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -139,7 +168,7 @@ fun Hh3dWebAuthSheet(
 
             // Single Unified Google OAuth method
             Button(
-                onClick = { showGoogleWebDialog = true },
+                onClick = { chooseGoogleAccount() },
                 enabled = !isLoading,
                 colors = ButtonDefaults.buttonColors(containerColor = AmberPrimary),
                 shape = RoundedCornerShape(12.dp),
@@ -299,6 +328,7 @@ fun Hh3dWebAuthSheet(
     if (showGoogleWebDialog) {
         WebGoogleOAuthDialog(
             activeOrigin = cleanOrigin,
+            accountEmail = chosenAccount,
             onResolveGoogleOAuthUrl = onResolveGoogleOAuthUrl,
             onDismiss = { showGoogleWebDialog = false },
             onCaptured = { capturedOrigin, cookieHeader ->
@@ -313,6 +343,7 @@ fun Hh3dWebAuthSheet(
 @Composable
 private fun WebGoogleOAuthDialog(
     activeOrigin: String,
+    accountEmail: String?,
     onResolveGoogleOAuthUrl: suspend (origin: String) -> String?,
     onDismiss: () -> Unit,
     onCaptured: (origin: String, cookieHeader: String) -> Unit
@@ -335,8 +366,17 @@ private fun WebGoogleOAuthDialog(
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var alreadyCaptured by remember { mutableStateOf(false) }
 
+    // Google may return to its authorization page later in the flow; only the first request gets the account.
+    var hintPending by remember { mutableStateOf(accountEmail != null) }
+
+    fun withChosenAccount(url: String): String? {
+        if (!hintPending || accountEmail == null) return null
+        return GoogleAccountHint.apply(url, accountEmail)?.also { hintPending = false }
+    }
+
     LaunchedEffect(activeOrigin) {
-        resolvedStartUrl = onResolveGoogleOAuthUrl(activeOrigin) ?: fallbackStartUrl
+        val startUrl = onResolveGoogleOAuthUrl(activeOrigin) ?: fallbackStartUrl
+        resolvedStartUrl = withChosenAccount(startUrl) ?: startUrl
     }
 
     DisposableEffect(Unit) {
@@ -511,6 +551,11 @@ private fun WebGoogleOAuthDialog(
                                             val target = request?.url?.toString().orEmpty()
                                             if (AdBlockFilter.isBlockedAuthNavigation(target, activeOrigin)) {
                                                 blockedRedirects++
+                                                return true
+                                            }
+                                            val hinted = if (request?.isForMainFrame == true) withChosenAccount(target) else null
+                                            if (hinted != null) {
+                                                view?.loadUrl(hinted)
                                                 return true
                                             }
                                             checkCookieAndComplete(target)
