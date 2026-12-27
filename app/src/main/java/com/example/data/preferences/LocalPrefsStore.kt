@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import org.json.JSONArray
+import org.json.JSONObject
 
 private val Context.hh3dPrefs by preferencesDataStore(name = "hh3d_local_prefs")
 
@@ -25,6 +26,8 @@ class LocalPrefsStore(private val context: Context) {
         val PREFER_DUBBED = booleanPreferencesKey("prefer_dubbed")
         val PLAYER_MODE = stringPreferencesKey("player_mode")
         val INCOGNITO_MODE = booleanPreferencesKey("incognito_mode")
+        val NEW_EPISODE_ALERTS = booleanPreferencesKey("new_episode_alerts")
+        val ANNOUNCED_EPISODES_JSON = stringPreferencesKey("announced_episodes_json")
         val RECENT_SEARCHES_JSON = stringPreferencesKey("recent_searches_json")
     }
 
@@ -60,6 +63,29 @@ class LocalPrefsStore(private val context: Context) {
 
     suspend fun setIncognitoMode(enabled: Boolean) {
         context.hh3dPrefs.edit { it[Keys.INCOGNITO_MODE] = enabled }
+    }
+
+    val newEpisodeAlertsFlow: Flow<Boolean> = context.hh3dPrefs.data.map { it[Keys.NEW_EPISODE_ALERTS] ?: false }
+
+    /** Switching on starts afresh: see [getAnnouncedEpisodes]. */
+    suspend fun setNewEpisodeAlerts(enabled: Boolean) {
+        context.hh3dPrefs.edit {
+            it[Keys.NEW_EPISODE_ALERTS] = enabled
+            it.remove(Keys.ANNOUNCED_EPISODES_JSON)
+        }
+    }
+
+    /** The newest Tập already announced per Phim, or null when nothing was checked since switching on. */
+    suspend fun getAnnouncedEpisodes(): Map<String, Int>? {
+        val raw = context.hh3dPrefs.data.first()[Keys.ANNOUNCED_EPISODES_JSON] ?: return null
+        return runCatching {
+            val json = JSONObject(raw)
+            json.keys().asSequence().associateWith { json.getInt(it) }
+        }.getOrNull()
+    }
+
+    suspend fun setAnnouncedEpisodes(announced: Map<String, Int>) {
+        context.hh3dPrefs.edit { it[Keys.ANNOUNCED_EPISODES_JSON] = JSONObject(announced).toString() }
     }
 
     suspend fun setActiveDomain(domainUrl: String) {

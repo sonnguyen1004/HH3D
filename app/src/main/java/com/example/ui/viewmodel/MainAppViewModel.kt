@@ -3,6 +3,7 @@ package com.example.ui.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.Hh3dHybridUserDataSource
+import com.example.data.alerts.NewEpisodeAlerts
 import com.example.data.local.LocalBackupManager
 import com.example.data.local.LocalRoomDataSource
 import com.example.data.model.BookmarkEntity
@@ -62,8 +63,12 @@ class MainAppViewModel(
     private val webSessionStore: Hh3dWebSessionStore,
     private val webSyncClient: Hh3dWebSyncClient,
     private val localRoomSource: LocalRoomDataSource,
-    private val savedLoginStore: SavedLoginStore
+    private val savedLoginStore: SavedLoginStore,
+    private val newEpisodeAlerts: NewEpisodeAlerts
 ) : ViewModel() {
+
+    val newEpisodeAlertsEnabled: StateFlow<Boolean> = newEpisodeAlerts.enabledFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), false)
 
     private val _toastEvents = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val toastEvents: SharedFlow<String> = _toastEvents.asSharedFlow()
@@ -205,6 +210,7 @@ class MainAppViewModel(
     private var explorePager: MoviePager? = null
 
     init {
+        viewModelScope.launch { newEpisodeAlerts.ensureScheduled() }
         viewModelScope.launch {
             prefsStore.dropAutoDetectedSource()
             userRepo.ensureDefaultDomains()
@@ -598,6 +604,19 @@ class MainAppViewModel(
                     "Đã bật Chế độ xem ẩn danh (lưu riêng trên máy, không gửi lên web)"
                 } else {
                     "Đã tắt Chế độ xem ẩn danh"
+                }
+            )
+        }
+    }
+
+    fun setNewEpisodeAlerts(enabled: Boolean, allowedByPhone: Boolean = true) {
+        viewModelScope.launch {
+            newEpisodeAlerts.setEnabled(enabled)
+            _toastEvents.emit(
+                when {
+                    !enabled -> "Đã tắt thông báo tập mới"
+                    allowedByPhone -> "Đã bật thông báo tập mới"
+                    else -> "Đã bật, nhưng điện thoại đang chặn thông báo của HH3D"
                 }
             )
         }

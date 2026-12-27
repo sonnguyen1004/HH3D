@@ -180,6 +180,14 @@ class Hh3dRepository(
         }
     }
 
+    /** The lists where every newly released Tập shows up. Fails only when none of them could be read. */
+    suspend fun fetchLatestEpisodeCards(): Result<List<MovieCard>> {
+        val updates = (1..3).map { fetchByCategory("all", null, it) }
+        val week = fetchSchedule().map { it.values.flatten() }
+        val lists = updates + week
+        return if (lists.all { it.isFailure }) lists.first() else Result.success(lists.flatMap { it.getOrDefault(emptyList()) })
+    }
+
     suspend fun searchMovies(query: String, page: Int = 1): Result<List<MovieCard>> = runCatching {
         val encoded = URLEncoder.encode(query.trim(), "UTF-8")
         onSource { origin ->

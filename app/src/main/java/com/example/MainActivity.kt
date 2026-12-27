@@ -1,7 +1,12 @@
 package com.example
 
+import android.Manifest
 import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -74,11 +79,15 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
+import androidx.core.net.toUri
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.data.Hh3dHybridUserDataSource
+import com.example.data.alerts.NewEpisodeAlerts
+import com.example.data.alerts.NewEpisodeNotifier
 import com.example.data.firebase.signOutUser
 import com.example.data.local.LocalBackupManager
 import com.example.data.local.LocalRoomDataSource
@@ -114,18 +123,30 @@ import com.example.ui.theme.MonoMetricStyle
 import com.example.ui.theme.SurfaceLow
 import com.example.ui.viewmodel.DetailPlayerViewModel
 import com.example.ui.viewmodel.MainAppViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 class MainActivity : ComponentActivity() {
+
+    /** Page of the Phim a tapped notification asks for, until it has been opened. */
+    private val requestedMovie = MutableStateFlow<String?>(null)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        NewEpisodeNotifier.movieUrlOf(intent)?.let { requestedMovie.value = it }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) requestedMovie.value = NewEpisodeNotifier.movieUrlOf(intent)
         enableEdgeToEdge()
         setContent {
             Hh3dTheme {
-                Hh3dMainApp()
+                Hh3dMainApp(requestedMovie)
             }
         }
     }
@@ -151,9 +172,18 @@ private data class PlayerSession(
     val initialSeekMs: Long
 )
 
+private fun openNotificationSettings(context: Context) {
+    val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+    } else {
+        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:${context.packageName}".toUri())
+    }
+    context.startActivity(intent)
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Hh3dMainApp() {
+private fun Hh3dMainApp(requestedMovie: MutableStateFlow<String?>) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
@@ -188,7 +218,8 @@ private fun Hh3dMainApp() {
                     webSessionStore = webSessionStore,
                     webSyncClient = webSyncClient,
                     localRoomSource = localRoomSource,
-                    savedLoginStore = savedLoginStore
+                    savedLoginStore = savedLoginStore,
+                    newEpisodeAlerts = NewEpisodeAlerts(context.applicationContext, prefsStore)
                 )
             }
         }
@@ -271,6 +302,33 @@ private fun Hh3dMainApp() {
     var showChangeSource by remember { mutableStateOf(false) }
     var showAccountSheet by remember { mutableStateOf(false) }
     var showWebAuthSheet by remember { mutableStateOf(false) }
+
+    val movieToOpen by requestedMovie.collectAsStateWithLifecycle()
+    LaunchedEffect(movieToOpen) {
+        val url = movieToOpen ?: return@LaunchedEffect
+        playerSession = null
+        activeDetailUrl = url
+        detailVm.loadMovieDetail(url, forceRefresh = true)
+        requestedMovie.value = null
+    }
+
+    val notifier = remember(context) { NewEpisodeNotifier(context.applicationContext) }
+    var alertsAllowed by remember { mutableStateOf(notifier.isAllowed()) }
+    LifecycleResumeEffect(notifier) {
+        alertsAllowed = notifier.isAllowed()
+        onPauseOrDispose { }
+    }
+    val alertPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted -> mainVm.setNewEpisodeAlerts(true, allowedByPhone = granted) }
+    val switchAlerts: (Boolean) -> Unit = { enabled ->
+        if (enabled && !alertsAllowed && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            alertPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            mainVm.setNewEpisodeAlerts(enabled)
+        }
+    }
+    val alertsEnabled by mainVm.newEpisodeAlertsEnabled.collectAsStateWithLifecycle()
 
     val logoutUnifiedAccount: () -> Unit = {
         mainVm.logoutWebAccount()
@@ -588,6 +646,10 @@ private fun Hh3dMainApp() {
                             bookmarksState = bookmarksState,
                             historyState = historyState,
                             latestEpisodes = latestEpisodes,
+                            alertsEnabled = alertsEnabled,
+                            alertsAllowed = alertsAllowed,
+                            onSwitchAlerts = switchAlerts,
+                            onOpenAlertSettings = { openNotificationSettings(context) },
                             domainsState = domainsState,
                             preferences = preferences,
                             activeDomain = activeDomain,

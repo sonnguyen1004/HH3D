@@ -108,6 +108,10 @@ fun LibraryScreen(
     bookmarksState: UiState<List<BookmarkEntity>>,
     historyState: UiState<List<WatchHistoryEntity>>,
     latestEpisodes: Map<String, String>,
+    alertsEnabled: Boolean,
+    alertsAllowed: Boolean,
+    onSwitchAlerts: (Boolean) -> Unit,
+    onOpenAlertSettings: () -> Unit,
     domainsState: UiState<List<DomainMirrorEntity>>,
     preferences: UserPreferencesEntity,
     activeDomain: String,
@@ -542,6 +546,37 @@ fun LibraryScreen(
                             onExportBackup = onExportBackup,
                             onImportBackup = onImportBackup
                         )
+                    }
+
+                    // New-episode notifications
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            border = BorderStroke(1.dp, GlassBorder),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                SettingSwitchRow(
+                                    title = "Thông báo tập mới",
+                                    subtitle = "Kiểm tra phim đang theo dõi khoảng 3 giờ một lần khi có mạng",
+                                    checked = alertsEnabled,
+                                    onCheckedChange = onSwitchAlerts
+                                )
+                                if (alertsEnabled && !alertsAllowed) {
+                                    Text(
+                                        "Điện thoại đang chặn thông báo của HH3D nên bạn sẽ không nhận được.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                    OutlinedButton(
+                                        onClick = onOpenAlertSettings,
+                                        border = BorderStroke(1.dp, GlassBorder),
+                                        modifier = Modifier.testTag("alerts_open_settings")
+                                    ) { Text("Mở cài đặt thông báo") }
+                                }
+                            }
+                        }
                     }
 
                     // 3. Google Play Personal Library & In-App Update Card
