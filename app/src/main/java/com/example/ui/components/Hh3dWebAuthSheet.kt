@@ -5,9 +5,8 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.graphics.Bitmap
-import android.os.Build
 import android.os.Message
-import android.view.View
+import android.os.SystemClock
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
@@ -70,8 +69,9 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -107,6 +107,7 @@ import com.example.R
 import com.example.data.model.Hh3dCatalogDefaults
 import com.example.data.player.AdBlockFilter
 import com.example.data.web.GoogleAccountHint
+import com.example.data.web.GoogleSignInWatch
 import com.example.data.web.WebLoginCookies
 import com.example.ui.theme.AmberPrimary
 import com.example.ui.theme.BgObsidian
@@ -125,6 +126,7 @@ import com.example.ui.theme.LoginText
 import com.example.ui.theme.SurfaceLow
 import java.io.ByteArrayInputStream
 import java.net.URLEncoder
+import kotlinx.coroutines.delay
 
 @Composable
 fun Hh3dWebAuthSheet(
@@ -428,6 +430,8 @@ fun Hh3dWebAuthSheet(
     }
 }
 
+private const val MAX_BROWSER_RESTARTS = 3
+
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 private fun WebGoogleOAuthDialog(
@@ -444,6 +448,7 @@ private fun WebGoogleOAuthDialog(
     val startUrl = remember(activeOrigin, targetRedirect) {
         "$activeOrigin/auth/google?redirect=$targetRedirect"
     }
+    val startHeaders = mapOf("Referer" to "$activeOrigin/")
     val originHost = remember(activeOrigin) {
         runCatching { java.net.URI(activeOrigin).host?.lowercase().orEmpty() }.getOrDefault("")
     }
@@ -471,13 +476,27 @@ private fun WebGoogleOAuthDialog(
         view?.evaluateJavascript(script) { if (it == "true") emailFilled = true }
     }
 
-    DisposableEffect(Unit) {
-        onDispose {
-            webViewRef?.apply {
-                stopLoading()
-                destroy()
+    // Raised to replace the browser when Android kills it, which happens on phones short of memory
+    // while the user approves the sign-in in another app.
+    var browserGeneration by remember { mutableIntStateOf(0) }
+
+    fun prepareRestart() {
+        hintPending = accountEmail != null
+        emailFilled = false
+    }
+
+    LaunchedEffect(Unit) {
+        val cookies = CookieManager.getInstance()
+        fun googleCookies() = cookies.getCookie(GoogleSignInWatch.GOOGLE_ACCOUNTS)
+        val watch = GoogleSignInWatch(GoogleSignInWatch.sessionOf(googleCookies()))
+        while (!alreadyCaptured) {
+            delay(1_000)
+            val view = webViewRef ?: continue
+            if (watch.isStuck(view.url, googleCookies(), SystemClock.elapsedRealtime())) {
+                // Google already knows the user, so starting over passes straight through to the source.
+                prepareRestart()
+                view.loadUrl(startUrl, startHeaders)
             }
-            webViewRef = null
         }
     }
 
@@ -565,109 +584,118 @@ private fun WebGoogleOAuthDialog(
                         .fillMaxWidth()
                         .background(BgObsidian)
                 ) {
-                    AndroidView(
-                        modifier = Modifier.fillMaxSize(),
-                        factory = { ctx ->
-                            CookieManager.getInstance().setAcceptCookie(true)
-                            WebView(ctx).apply {
-                                layoutParams = ViewGroup.LayoutParams(
-                                    ViewGroup.LayoutParams.MATCH_PARENT,
-                                    ViewGroup.LayoutParams.MATCH_PARENT
-                                )
-                                CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-                                settings.apply {
-                                    javaScriptEnabled = true
-                                    domStorageEnabled = true
-                                    javaScriptCanOpenWindowsAutomatically = false
-                                    setSupportMultipleWindows(true)
-                                    mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                                    // Strip WebView '; wv' token so Google OAuth accepts in-app sign-in cleanly
-                                    userAgentString = userAgentString.replace("; wv)", ")").replace("; wv;", ";")
-                                }
-                                webChromeClient = object : WebChromeClient() {
-                                    override fun onCreateWindow(
-                                        view: WebView?,
-                                        isDialog: Boolean,
-                                        isUserGesture: Boolean,
-                                        resultMsg: Message?
-                                    ): Boolean {
-                                        blockedRedirects++
-                                        return false
+                    key(browserGeneration) {
+                        AndroidView(
+                            modifier = Modifier.fillMaxSize(),
+                            onRelease = { view ->
+                                if (webViewRef === view) webViewRef = null
+                                view.stopLoading()
+                                view.destroy()
+                            },
+                            factory = { ctx ->
+                                CookieManager.getInstance().setAcceptCookie(true)
+                                WebView(ctx).apply {
+                                    layoutParams = ViewGroup.LayoutParams(
+                                        ViewGroup.LayoutParams.MATCH_PARENT,
+                                        ViewGroup.LayoutParams.MATCH_PARENT
+                                    )
+                                    CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                                    settings.apply {
+                                        javaScriptEnabled = true
+                                        domStorageEnabled = true
+                                        javaScriptCanOpenWindowsAutomatically = false
+                                        setSupportMultipleWindows(true)
+                                        mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                                        // Strip WebView '; wv' token so Google OAuth accepts in-app sign-in cleanly
+                                        userAgentString = userAgentString.replace("; wv)", ")").replace("; wv;", ";")
                                     }
-                                }
-                                webViewClient = object : WebViewClient() {
-                                    override fun shouldInterceptRequest(
-                                        view: WebView?,
-                                        request: WebResourceRequest?
-                                    ): WebResourceResponse? {
-                                        val reqUrl = request?.url?.toString().orEmpty()
-                                        if (reqUrl.isNotBlank() && AdBlockFilter.isAdRequest(reqUrl)) {
-                                            view?.post { blockedRedirects++ }
-                                            return WebResourceResponse(
-                                                "text/plain",
-                                                "UTF-8",
-                                                ByteArrayInputStream(ByteArray(0))
-                                            )
-                                        }
-                                        return super.shouldInterceptRequest(view, request)
-                                    }
-
-                                    override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                                        isLoading = true
-                                        val lower = url.orEmpty().lowercase()
-                                        if (!lower.contains("accounts.google.com") && !lower.contains("google.com")) {
-                                            view?.evaluateJavascript(AdBlockFilter.COSMETIC_AD_BLOCK_JS, null)
-                                        }
-                                        checkCookieAndComplete(url)
-                                    }
-
-                                    override fun shouldOverrideUrlLoading(
-                                        view: WebView?,
-                                        request: WebResourceRequest?
-                                    ): Boolean {
-                                        val target = request?.url?.toString().orEmpty()
-                                        if (AdBlockFilter.isBlockedAuthNavigation(target, activeOrigin)) {
+                                    webChromeClient = object : WebChromeClient() {
+                                        override fun onCreateWindow(
+                                            view: WebView?,
+                                            isDialog: Boolean,
+                                            isUserGesture: Boolean,
+                                            resultMsg: Message?
+                                        ): Boolean {
                                             blockedRedirects++
-                                            return true
+                                            return false
                                         }
-                                        val hinted = if (request?.isForMainFrame == true) withChosenAccount(target) else null
-                                        if (hinted != null) {
-                                            view?.loadUrl(hinted)
-                                            return true
-                                        }
-                                        checkCookieAndComplete(target)
-                                        return false
                                     }
-
-                                    override fun onPageFinished(view: WebView?, url: String?) {
-                                        isLoading = false
-                                        view?.title?.takeIf { it.isNotBlank() }?.let { currentTitle = it }
-                                        val lower = url.orEmpty().lowercase()
-                                        if (!lower.contains("accounts.google.com") && !lower.contains("google.com")) {
-                                            view?.evaluateJavascript(AdBlockFilter.COSMETIC_AD_BLOCK_JS, null)
+                                    webViewClient = object : WebViewClient() {
+                                        override fun shouldInterceptRequest(
+                                            view: WebView?,
+                                            request: WebResourceRequest?
+                                        ): WebResourceResponse? {
+                                            val reqUrl = request?.url?.toString().orEmpty()
+                                            if (reqUrl.isNotBlank() && AdBlockFilter.isAdRequest(reqUrl)) {
+                                                view?.post { blockedRedirects++ }
+                                                return WebResourceResponse(
+                                                    "text/plain",
+                                                    "UTF-8",
+                                                    ByteArrayInputStream(ByteArray(0))
+                                                )
+                                            }
+                                            return super.shouldInterceptRequest(view, request)
                                         }
-                                        fillChosenAccount(view, url)
-                                        CookieManager.getInstance().flush()
-                                        checkCookieAndComplete(url)
-                                    }
 
-                                    override fun onRenderProcessGone(
-                                        view: WebView?,
-                                        detail: RenderProcessGoneDetail?
-                                    ): Boolean {
-                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                        override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                                            isLoading = true
+                                            val lower = url.orEmpty().lowercase()
+                                            if (!lower.contains("accounts.google.com") && !lower.contains("google.com")) {
+                                                view?.evaluateJavascript(AdBlockFilter.COSMETIC_AD_BLOCK_JS, null)
+                                            }
+                                            checkCookieAndComplete(url)
+                                        }
+
+                                        override fun shouldOverrideUrlLoading(
+                                            view: WebView?,
+                                            request: WebResourceRequest?
+                                        ): Boolean {
+                                            val target = request?.url?.toString().orEmpty()
+                                            if (AdBlockFilter.isBlockedAuthNavigation(target, activeOrigin)) {
+                                                blockedRedirects++
+                                                return true
+                                            }
+                                            val hinted = if (request?.isForMainFrame == true) withChosenAccount(target) else null
+                                            if (hinted != null) {
+                                                view?.loadUrl(hinted)
+                                                return true
+                                            }
+                                            checkCookieAndComplete(target)
+                                            return false
+                                        }
+
+                                        override fun onPageFinished(view: WebView?, url: String?) {
                                             isLoading = false
-                                            view?.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+                                            view?.title?.takeIf { it.isNotBlank() }?.let { currentTitle = it }
+                                            val lower = url.orEmpty().lowercase()
+                                            if (!lower.contains("accounts.google.com") && !lower.contains("google.com")) {
+                                                view?.evaluateJavascript(AdBlockFilter.COSMETIC_AD_BLOCK_JS, null)
+                                            }
+                                            fillChosenAccount(view, url)
+                                            CookieManager.getInstance().flush()
+                                            checkCookieAndComplete(url)
+                                        }
+
+                                        override fun onRenderProcessGone(
+                                            view: WebView?,
+                                            detail: RenderProcessGoneDetail?
+                                        ): Boolean {
+                                            webViewRef = null
+                                            if (browserGeneration < MAX_BROWSER_RESTARTS) {
+                                                prepareRestart()
+                                                browserGeneration++
+                                            } else {
+                                                onDismiss()
+                                            }
                                             return true
                                         }
-                                        return super.onRenderProcessGone(view, detail)
                                     }
+                                    loadUrl(startUrl, startHeaders)
+                                    webViewRef = this
                                 }
-                                loadUrl(startUrl, mapOf("Referer" to "$activeOrigin/"))
-                                webViewRef = this
                             }
-                        }
-                    )
+                        )
+                    }
                 }
             }
         }

@@ -162,6 +162,10 @@ object AdBlockFilter {
         "googleapis.com"
     )
 
+    // After the last verification step Google also signs in on the user's country address, such as
+    // accounts.google.com.vn. Stopping that step leaves its page spinning forever.
+    private val googleCountryAccounts = Regex("""https://accounts\.google\.(com?\.)?[a-z]{2}([/?#].*)?""")
+
     fun isAdRequest(url: String): Boolean {
         val lower = url.lowercase().trim()
         if (blockedSchemes.any { lower.startsWith(it) }) {
@@ -201,7 +205,7 @@ object AdBlockFilter {
         val isGoogleAuthHost = allowedAuthHosts.any { allowed ->
             targetHost == allowed || targetHost.endsWith(".$allowed")
         }
-        return !isGoogleAuthHost
+        return !isGoogleAuthHost && !googleCountryAccounts.matches(lower)
     }
 
     fun shouldBlockNavigation(targetUrl: String, sourceHost: String, extraAllowedHosts: Set<String>): Boolean {
